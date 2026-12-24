@@ -1,214 +1,234 @@
 {
   "geometry": {
-    "geometry": "c6a51d4a7d32",
+    "geometry": "8238f093297b",
     "epoch": "hhf",
     "coils": "a1810c5f12e7",
     "constructed": "77ab55b77de4",
     "grid": "dbbc11b5c45b",
-    "template": "38dd0e23ff00",
+    "template": "87594b3f5beb",
     "vessel": "864272f7575e",
-    "components": "e234e9cda35f"
+    "components": "105f4d7749eb"
   },
   "cases": [
     {
-      "beta": 0.005000480741582104,
+      "beta": 0.005000472719085238,
       "mercier_unstable_fraction": 0.10204081632653061,
       "resistive_interchange_unstable_fraction": 0.10204081632653061,
-      "resistive_d_r_minimum": -447.7728856302221,
+      "resistive_d_r_minimum": -447.84056408284283,
       "geodesic_h_range": [
-        -0.2827111101720344,
-        10.699331980446164
+        -0.2831776610152379,
+        10.739589047233977
       ],
       "ballooning_unstable_fraction": 0.0,
-      "max_alpha": 0.3269699050773369,
+      "max_alpha": 0.32698634240286295,
       "resonances": [],
       "global_modes": [
         {
           "m": 1,
           "n": 1,
-          "eigenvalue": 305.5955781558728,
+          "eigenvalue": 377.0522439574931,
           "peak_s": 0.02,
+          "sideband_fraction": 6.971546809853013e-05,
           "unstable": false
         },
         {
           "m": 2,
           "n": 2,
-          "eigenvalue": 1222.3819688672106,
+          "eigenvalue": 1508.20508741799,
           "peak_s": 0.02,
+          "sideband_fraction": 0.00037346686455563827,
           "unstable": false
         },
         {
           "m": 3,
           "n": 3,
-          "eigenvalue": 2750.3592867194025,
+          "eigenvalue": 3393.556542683311,
           "peak_s": 0.02,
+          "sideband_fraction": 0.0013159832858979925,
           "unstable": false
         },
         {
           "m": 1,
           "n": 0,
-          "eigenvalue": 335.10563464861013,
+          "eigenvalue": 397.2293524035413,
           "peak_s": 0.02,
+          "sideband_fraction": 6.360345560008085e-05,
           "unstable": false
         },
         {
           "m": 2,
           "n": 1,
-          "eigenvalue": 1282.6923402065818,
+          "eigenvalue": 1548.7194068109245,
           "peak_s": 0.02,
+          "sideband_fraction": 0.0003409003809036193,
           "unstable": false
         }
       ],
       "tearing": []
     },
     {
-      "beta": 0.010490193640827844,
+      "beta": 0.010488662875438383,
       "mercier_unstable_fraction": 0.061224489795918366,
       "resistive_interchange_unstable_fraction": 0.061224489795918366,
-      "resistive_d_r_minimum": -433.3623785066629,
+      "resistive_d_r_minimum": -433.58561049199795,
       "geodesic_h_range": [
-        -0.7225312331496461,
-        14.243742178092667
+        -0.7268535256826208,
+        14.279362393765116
       ],
       "ballooning_unstable_fraction": 0.3137254901960784,
-      "max_alpha": 0.6939642168228386,
+      "max_alpha": 0.693872308614017,
       "resonances": [],
       "global_modes": [
         {
           "m": 1,
           "n": 1,
-          "eigenvalue": 304.5910047095351,
+          "eigenvalue": 376.42270211632626,
           "peak_s": 0.02,
+          "sideband_fraction": 0.00015575105924836574,
           "unstable": false
         },
         {
           "m": 2,
           "n": 2,
-          "eigenvalue": 1218.362853189508,
+          "eigenvalue": 1505.6817509013379,
           "peak_s": 0.02,
+          "sideband_fraction": 0.0008077059446494061,
           "unstable": false
         },
         {
           "m": 3,
           "n": 3,
-          "eigenvalue": 2741.3159339890785,
+          "eigenvalue": 3388.0238121713196,
           "peak_s": 0.02,
+          "sideband_fraction": 0.0027889618389782544,
           "unstable": false
         },
         {
           "m": 1,
           "n": 0,
-          "eigenvalue": 334.2319090960181,
+          "eigenvalue": 396.4827575215284,
           "peak_s": 0.02,
+          "sideband_fraction": 0.0001434935820313621,
           "unstable": false
         },
         {
           "m": 2,
           "n": 1,
-          "eigenvalue": 1278.9385460395645,
+          "eigenvalue": 1545.9642388302725,
           "peak_s": 0.02,
+          "sideband_fraction": 0.0007623585007430211,
           "unstable": false
         }
       ],
       "tearing": []
     },
     {
-      "beta": 0.019986262718956697,
+      "beta": 0.01998642879974667,
       "mercier_unstable_fraction": 0.061224489795918366,
       "resistive_interchange_unstable_fraction": 0.061224489795918366,
-      "resistive_d_r_minimum": -409.456384766612,
+      "resistive_d_r_minimum": -409.5906182005376,
       "geodesic_h_range": [
-        -2.762694504372761,
-        32.39504714566457
+        -2.842267899655844,
+        33.3436175320762
       ],
       "ballooning_unstable_fraction": 0.7058823529411765,
-      "max_alpha": 1.3672302956270377,
+      "max_alpha": 1.366866388756786,
       "resonances": [],
       "global_modes": [
         {
           "m": 1,
           "n": 1,
-          "eigenvalue": 298.98147941292376,
+          "eigenvalue": 372.3941505224205,
           "peak_s": 0.02,
+          "sideband_fraction": 0.0003749112155577716,
           "unstable": false
         },
         {
           "m": 2,
           "n": 2,
-          "eigenvalue": 1195.9222347251273,
+          "eigenvalue": 1489.5619204713014,
           "peak_s": 0.02,
+          "sideband_fraction": 0.0018868665950626529,
           "unstable": false
         },
         {
           "m": 3,
           "n": 3,
-          "eigenvalue": 2690.8234935748733,
+          "eigenvalue": 3352.2181716655973,
           "peak_s": 0.02,
+          "sideband_fraction": 0.0063293169124089,
           "unstable": false
         },
         {
           "m": 1,
           "n": 0,
-          "eigenvalue": 328.6378252133763,
+          "eigenvalue": 392.20254195750334,
           "peak_s": 0.02,
+          "sideband_fraction": 0.0003488709866746875,
           "unstable": false
         },
         {
           "m": 2,
           "n": 1,
-          "eigenvalue": 1256.5126384268672,
+          "eigenvalue": 1529.3524732186827,
           "peak_s": 0.02,
+          "sideband_fraction": 0.0018549157979791397,
           "unstable": false
         }
       ],
       "tearing": []
     },
     {
-      "beta": 0.02993471916286999,
+      "beta": 0.0299358275552103,
       "mercier_unstable_fraction": 0.061224489795918366,
       "resistive_interchange_unstable_fraction": 0.04081632653061224,
-      "resistive_d_r_minimum": -386.07905723181057,
+      "resistive_d_r_minimum": -386.5001867197141,
       "geodesic_h_range": [
-        -77.54842866526847,
-        -0.11466412676030793
+        -70.88078680098054,
+        -0.10949396096113055
       ],
       "ballooning_unstable_fraction": 0.8431372549019608,
-      "max_alpha": 2.162529691602758,
+      "max_alpha": 2.1594032548095514,
       "resonances": [],
       "global_modes": [
         {
           "m": 1,
           "n": 1,
-          "eigenvalue": 287.5250423155062,
+          "eigenvalue": 362.3896682501959,
           "peak_s": 0.02,
+          "sideband_fraction": 0.0006699135633272402,
           "unstable": false
         },
         {
           "m": 2,
           "n": 2,
-          "eigenvalue": 1150.0923009173014,
+          "eigenvalue": 1449.5523092264636,
           "peak_s": 0.02,
+          "sideband_fraction": 0.003324318976809737,
           "unstable": false
         },
         {
           "m": 3,
           "n": 3,
-          "eigenvalue": 2587.704398567583,
+          "eigenvalue": 3263.0148525189284,
           "peak_s": 0.02,
+          "sideband_fraction": 0.010899293846579616,
           "unstable": false
         },
         {
           "m": 1,
           "n": 0,
-          "eigenvalue": 316.7064282906258,
+          "eigenvalue": 381.7757388988604,
           "peak_s": 0.02,
+          "sideband_fraction": 0.000629093056127572,
           "unstable": false
         },
         {
           "m": 2,
           "n": 1,
-          "eigenvalue": 1209.6786812219052,
+          "eigenvalue": 1488.512820548228,
           "peak_s": 0.02,
+          "sideband_fraction": 0.003402707373491909,
           "unstable": false
         }
       ],
@@ -217,17 +237,19 @@
   ],
   "tearing_configuration": {
     "configuration": "op12a_22ka_mimic",
-    "beta": 0.009308790955036027,
+    "beta": 0.009315553242249643,
     "resonances": [
       {
         "m": 6,
         "n": 5,
-        "s_resonant": 0.2582730984006874,
-        "delta_prime_per_m": -50.76944437070693,
-        "unstable": false,
-        "resistivity_ohm_m": 1.8812187042322286e-08,
-        "parallel_wavenumber_gradient_per_m2": 0.15799571346709754,
-        "alfven_speed_m_s": 6001346.245335488,
+        "s_resonant": 0.050316219217455826,
+        "delta_prime_per_m": -12.1430405938906,
+        "shaping_metric_factor": 1.2455954360349772,
+        "ggj_critical_delta_prime_per_m": -17.307103450401566,
+        "unstable": true,
+        "resistivity_ohm_m": 9.512364232642216e-09,
+        "parallel_wavenumber_gradient_per_m2": 0.11127150310797192,
+        "alfven_speed_m_s": 5996980.479272141,
         "growth_rate_per_s": 0.0
       }
     ]

@@ -1,0 +1,23 @@
+{
+  "geometry": {
+    "geometry": "8238f093297b",
+    "epoch": "hhf",
+    "coils": "a1810c5f12e7",
+    "constructed": "77ab55b77de4",
+    "grid": "dbbc11b5c45b",
+    "template": "87594b3f5beb",
+    "vessel": "864272f7575e",
+    "components": "105f4d7749eb"
+  },
+  "configuration": "standard",
+  "toroidal_turns": 60,
+  "grid_shape": [
+    96,
+    54
+  ],
+  "points_traced": 2548,
+  "peak_connection_length_m": 2144.8213609916284,
+  "sol_median_connection_length_m": 7.235701472850684,
+  "figure": "docs/w7x_connection_length_standard.png",
+  "seconds": 1231.5233549880031
+}

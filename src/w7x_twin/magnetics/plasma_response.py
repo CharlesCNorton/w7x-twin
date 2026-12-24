@@ -317,29 +317,183 @@ def extrapolated_field(
     return last + correction, np.linalg.norm(correction, axis=-1)
 
 
+_SOA_KERNEL_LIB = None
+_SOA_KERNEL_TRIED = False
+
+_SOA_C_SOURCE = r"""
+#include <math.h>
+#include <omp.h>
+
+void biot_savart_f32(
+    const float* restrict sx,
+    const float* restrict sy,
+    const float* restrict sz,
+    const float* restrict mx,
+    const float* restrict my,
+    const float* restrict mz,
+    int n_src,
+    const float* restrict px_arr,
+    const float* restrict py_arr,
+    const float* restrict pz_arr,
+    int n_pts,
+    float eps2,
+    int n_threads,
+    double* restrict out
+) {
+    const double scale = 1.0e-7;
+    #pragma omp parallel for num_threads(n_threads) schedule(dynamic, 256)
+    for (int i = 0; i < n_pts; ++i) {
+        const float px = px_arr[i];
+        const float py = py_arr[i];
+        const float pz = pz_arr[i];
+        double bx = 0.0, by = 0.0, bz = 0.0;
+        for (int k = 0; k < n_src; k += 4096) {
+            int kend = k + 4096 < n_src ? k + 4096 : n_src;
+            float sbx = 0.0f, sby = 0.0f, sbz = 0.0f;
+            #pragma omp simd reduction(+:sbx,sby,sbz)
+            for (int j = k; j < kend; ++j) {
+                float dx = px - sx[j];
+                float dy = py - sy[j];
+                float dz = pz - sz[j];
+                float r2 = dx*dx + dy*dy + dz*dz;
+                if (r2 < eps2) r2 = eps2;
+                float inv_r = 1.0f / sqrtf(r2);
+                float w = inv_r * inv_r * inv_r;
+                sbx += (my[j] * dz - mz[j] * dy) * w;
+                sby += (mz[j] * dx - mx[j] * dz) * w;
+                sbz += (mx[j] * dy - my[j] * dx) * w;
+            }
+            bx += (double)sbx;
+            by += (double)sby;
+            bz += (double)sbz;
+        }
+        out[3*i + 0] = bx * scale;
+        out[3*i + 1] = by * scale;
+        out[3*i + 2] = bz * scale;
+    }
+}
+"""
+
+
+def _get_soa_kernel():
+    """Compile and load a cached OpenMP/SIMD Structure-of-Arrays Biot-Savart C kernel in /tmp."""
+    global _SOA_KERNEL_LIB, _SOA_KERNEL_TRIED
+    if _SOA_KERNEL_TRIED:
+        return _SOA_KERNEL_LIB
+    _SOA_KERNEL_TRIED = True
+    import ctypes
+    import shutil
+    import tempfile
+
+    if shutil.which("gcc") is None:
+        return None
+    tmp = Path(tempfile.gettempdir())
+    c_path = tmp / "_w7x_twin_bs_soa_v1.c"
+    so_path = tmp / "_w7x_twin_bs_soa_v1.so"
+    try:
+        if not so_path.is_file():
+            c_path.write_text(_SOA_C_SOURCE, encoding="utf-8")
+            completed = subprocess.run(
+                [
+                    "gcc", "-O3", "-march=native", "-ffast-math", "-fopenmp",
+                    "-shared", "-fPIC", str(c_path), "-o", str(so_path), "-lm",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if completed.returncode != 0:
+                return None
+        _SOA_KERNEL_LIB = ctypes.CDLL(str(so_path))
+    except OSError:
+        _SOA_KERNEL_LIB = None
+    return _SOA_KERNEL_LIB
+
+
 def field_at_points(
     currents: CurrentDistribution,
     points: np.ndarray,
     chunk: int = 2048,
-    source_chunk: int = 200_000,
+    source_chunk: int = 8192,
+    softening: float | None = None,
 ) -> np.ndarray:
-    """Biot-Savart field of the sampled current, chunked over targets and sources."""
-    out = np.zeros_like(points)
-    source = currents.position
-    moment = currents.moment
-    for start in range(0, len(points), chunk):
-        target = points[start : start + chunk]
-        total = np.zeros_like(target)
-        for first in range(0, len(source), source_chunk):
-            here = source[first : first + source_chunk]
-            weights = moment[first : first + source_chunk]
-            delta = target[:, None, :] - here[None, :, :]
-            distance = np.linalg.norm(delta, axis=-1)
-            weight = 1.0 / np.maximum(distance, 1e-6) ** 3
-            total += np.einsum(
-                "tsk,ts->tk", np.cross(weights[None, :, :], delta), weight
+    """Biot-Savart field of the sampled current, using OpenMP/SIMD SoA C acceleration for
+    large grids when ``gcc`` is available and 2D BLAS-blocked summation otherwise."""
+    pts = np.asarray(points, dtype=np.float64)
+    source = np.asarray(currents.position, dtype=np.float64)
+    moment = np.asarray(currents.moment, dtype=np.float64)
+    out = np.zeros_like(pts)
+    if len(pts) == 0 or len(source) == 0:
+        return out
+    eps = float(softening) if softening is not None else 1.0e-6
+    eps2 = max(eps * eps, 1.0e-12)
+
+    if len(pts) * len(source) >= 1_000_000:
+        lib = _get_soa_kernel()
+        if lib is not None:
+            import ctypes
+
+            origin = source.mean(axis=0)
+            src_soa = np.ascontiguousarray((source - origin).astype(np.float32).T)
+            mom_soa = np.ascontiguousarray(moment.astype(np.float32).T)
+            pts_soa = np.ascontiguousarray((pts - origin).astype(np.float32).T)
+            out_c = np.empty((len(pts), 3), dtype=np.float64)
+            n_threads = min(os.cpu_count() or 4, 12)
+            lib.biot_savart_f32(
+                src_soa[0].ctypes.data_as(ctypes.c_void_p),
+                src_soa[1].ctypes.data_as(ctypes.c_void_p),
+                src_soa[2].ctypes.data_as(ctypes.c_void_p),
+                mom_soa[0].ctypes.data_as(ctypes.c_void_p),
+                mom_soa[1].ctypes.data_as(ctypes.c_void_p),
+                mom_soa[2].ctypes.data_as(ctypes.c_void_p),
+                ctypes.c_int(len(source)),
+                pts_soa[0].ctypes.data_as(ctypes.c_void_p),
+                pts_soa[1].ctypes.data_as(ctypes.c_void_p),
+                pts_soa[2].ctypes.data_as(ctypes.c_void_p),
+                ctypes.c_int(len(pts)),
+                ctypes.c_float(eps2),
+                ctypes.c_int(n_threads),
+                out_c.ctypes.data_as(ctypes.c_void_p),
             )
-        out[start : start + chunk] = total
+            return out_c
+
+    origin = source.mean(axis=0)
+    src = np.ascontiguousarray(source - origin, dtype=np.float64)
+    tgt_all = np.ascontiguousarray(pts - origin, dtype=np.float64)
+    m_cross_y = np.cross(moment, src)
+    mc = np.ascontiguousarray(np.hstack([moment, m_cross_y]), dtype=np.float64)
+    src_norm2 = np.sum(src * src, axis=1)
+
+    for start in range(0, len(tgt_all), chunk):
+        target = tgt_all[start : start + chunk]
+        tgt_norm2 = np.sum(target * target, axis=1)[:, None]
+        sum_mc = np.zeros((len(target), 6), dtype=np.float64)
+        for first in range(0, len(src), source_chunk):
+            here = src[first : first + source_chunk]
+            d2 = (
+                tgt_norm2
+                + src_norm2[None, first : first + source_chunk]
+                - 2.0 * (target @ here.T)
+            )
+            near = d2 < max(1.0e-4, 4.0 * eps2)
+            if np.any(near):
+                ti, si = np.nonzero(near)
+                diff = target[ti] - here[si]
+                d2[ti, si] = np.sum(diff * diff, axis=1)
+            inv_r = 1.0 / np.sqrt(np.maximum(d2, eps2))
+            weight = inv_r * inv_r * inv_r
+            sum_mc += weight @ mc[first : first + source_chunk]
+        wm = sum_mc[:, :3]
+        wc = sum_mc[:, 3:]
+        out[start : start + chunk, 0] = (
+            wm[:, 1] * target[:, 2] - wm[:, 2] * target[:, 1] - wc[:, 0]
+        )
+        out[start : start + chunk, 1] = (
+            wm[:, 2] * target[:, 0] - wm[:, 0] * target[:, 2] - wc[:, 1]
+        )
+        out[start : start + chunk, 2] = (
+            wm[:, 0] * target[:, 1] - wm[:, 1] * target[:, 0] - wc[:, 2]
+        )
     return out * (MU0 / (4.0 * np.pi))
 
 
@@ -441,7 +595,9 @@ def field_on_grid(
     cartesian = (
         field_at_points_gpu(currents, points, interpreter)
         if interpreter
-        else field_at_points(currents, points, chunk)
+        else field_at_points(
+            currents, points, chunk, softening=currents.element_size()
+        )
     )
     if verbose:
         print(f"[plasma] done in {time.monotonic() - started:.1f} s")

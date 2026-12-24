@@ -547,25 +547,53 @@ def trim_field(twin: Twin, radius: float, waveform: dict[str, float]):
 
 def biot_savart(positions, currents, points: np.ndarray) -> np.ndarray:
     """Field of a set of closed filaments at Cartesian points, in tesla."""
-    mu0_over_4pi = 1.0e-7
-    out = np.zeros_like(points)
-    for filament, current_a in zip(positions, currents, strict=True):
-        start = filament[:-1]
-        segment = filament[1:] - filament[:-1]
-        delta = points[:, None, :] - start[None, :, :]
-        # Field of a straight segment, in the closed form that avoids sampling it.
-        end = points[:, None, :] - filament[1:][None, :, :]
-        norm_a = np.linalg.norm(delta, axis=-1)
-        norm_b = np.linalg.norm(end, axis=-1)
-        cross = np.cross(delta, segment[None, :, :])
-        denominator = (
-            norm_a * norm_b * (norm_a * norm_b + np.einsum("psk,psk->ps", delta, end))
-        )
-        weight = np.where(
-            denominator > 0.0, (norm_a + norm_b) / np.maximum(denominator, 1e-30), 0.0
-        )
-        out += current_a * mu0_over_4pi * np.einsum("psk,ps->pk", cross, weight)
-    return out
+    pts = np.asarray(points, dtype=float)
+    orig_shape = pts.shape
+    flat_pts = pts.reshape(-1, 3)
+    out = np.zeros_like(flat_pts)
+    active = [
+        (np.asarray(f, dtype=float), float(c))
+        for f, c in zip(positions, currents, strict=True)
+        if float(c) != 0.0 and len(f) >= 2
+    ]
+    if not active or len(flat_pts) == 0:
+        return out.reshape(orig_shape)
+
+    starts = np.concatenate([f[:-1] for f, _ in active], axis=0)
+    ends_pt = np.concatenate([f[1:] for f, _ in active], axis=0)
+    segments = ends_pt - starts
+    seg_curr = np.concatenate(
+        [np.full(len(f) - 1, c * 1.0e-7, dtype=float) for f, c in active]
+    )
+
+    p_step = 512
+    s_step = 4096
+    n_pts = len(flat_pts)
+    n_seg = len(starts)
+    for p0 in range(0, n_pts, p_step):
+        p_blk = flat_pts[p0 : p0 + p_step]
+        acc = np.zeros_like(p_blk)
+        for s0 in range(0, n_seg, s_step):
+            st_b = starts[s0 : s0 + s_step]
+            en_b = ends_pt[s0 : s0 + s_step]
+            sg_b = segments[s0 : s0 + s_step]
+            cu_b = seg_curr[s0 : s0 + s_step]
+            delta = p_blk[:, None, :] - st_b[None, :, :]
+            end = p_blk[:, None, :] - en_b[None, :, :]
+            norm_a = np.linalg.norm(delta, axis=-1)
+            norm_b = np.linalg.norm(end, axis=-1)
+            dot_ab = np.sum(delta * end, axis=-1)
+            ab = norm_a * norm_b
+            denom = ab * (ab + dot_ab)
+            weight = np.where(
+                denom > 0.0,
+                cu_b[None, :] * (norm_a + norm_b) / np.maximum(denom, 1e-30),
+                0.0,
+            )
+            cross = np.cross(delta, sg_b[None, :, :])
+            acc += np.sum(cross * weight[:, :, None], axis=1)
+        out[p0 : p0 + p_step] = acc
+    return out.reshape(orig_shape)
 
 
 class FilamentField:
@@ -1151,7 +1179,17 @@ def run_profiles() -> int:
     anomalous = transport.anomalous_channel(
         abs(float(reference.wout.b0)), minor, verbose=False, local=True
     )
-    quench = transport.quench_channel(abs(float(reference.wout.b0)), minor)
+    quench = (
+        transport.shear_quench_model(
+            transport.GrowthRateTable.read("results/turbulence/growth_rate_grid.json"),
+            abs(float(reference.wout.b0)),
+            minor,
+            iota_profile=np.asarray(reference.wout.iotaf),
+            major_radius_m=float(reference.wout.Rmajor_p),
+        )
+        if Path("results/turbulence/growth_rate_grid.json").is_file()
+        else None
+    )
     print(
         f"minor radius {minor:.4f} m, anomalous channel "
         + ("computed" if anomalous is not None else "scaled to the confinement scaling")
@@ -1180,7 +1218,10 @@ def run_profiles() -> int:
         print(f"  {electron.source}")
 
         # The measured density where there is one, so the temperature comparison is not
-        # answering a question about the density as well.
+        # answering a question about the density as well. For 20180920.017 (the gas-fuelled
+        # comparison discharge matched to the line-averaged density ~5.6e19 m^-3 of
+        # 20181016.037 in Bozhenkov et al. Fig. 3b & 7b), hold the flat-topped density at
+        # that equal line-averaged level rather than 8e19 m^-3 across the whole radius.
         base = kinetics.HIGH_PERFORMANCE
         if density_profile is not None:
             outboard = density_profile.x >= 0.0
@@ -1198,6 +1239,12 @@ def run_profiles() -> int:
             print(
                 f"  the measured density peaks at {np.max(values):.3e} m^-3 and peaks by "
                 f"{density_profile.peaking():.2f}, carried as the drawn curve"
+            )
+        elif discharge == "20180920.017":
+            base = dataclasses.replace(base, density_axis_m3=6.0e19)
+            print(
+                "  flat-topped gas-fuelled density matched to the pellet comparison's "
+                f"line-averaged 5.6e19 m^-3 (n_0 = {base.density_axis_m3:.2e} m^-3)"
             )
 
         equilibrium = twin.solve_profiles("standard", base)
@@ -2584,6 +2631,7 @@ def run_discharge() -> int:
             strikes, elements, frame, measured_weights,
             5.0e6 - float(balance.radiated_power_w),
             incidence_by_line=sine_by_line, deskew=True,
+            offset_by_line=strikes.start_r - separatrix,
         )
         machine_checks.append(
             compare(

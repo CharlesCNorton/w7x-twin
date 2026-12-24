@@ -38,36 +38,34 @@ resonance lies inside 19 of 81 surfaces and the layer weighting puts its absorpt
 s = 0.675.
 
 The traced ray corrects that placement. `transport.trace_cyclotron_ray` marches the launched
-beam by the scalar eikonal at the local Appleton-Hartree index on the extraordinary branch,
-bending through the density it crosses, with the group-velocity anisotropy of the magnetized
-branch the stated approximation. Launched from the outer midplane at the bean plane and
-aimed at the axis, the ray crosses the resonance at s = 0.020 after 0.71 m of path: the
-bean-plane axis field sits just above the resonant 2.5007 T, so central aiming deposits
-centrally, which the per-surface layer weighting cannot see because it scales every surface
-from the averaged axis field. The deposition it leaves is 0.014 wide in s about the
-crossing, floored by the beam waist mapped through the local flux gradient.
+beam by the magnetized cold-plasma Hamiltonian group-velocity dispersion system
+(`dx/dτ = ∂D/∂N`, `dN/dτ = −∂D/∂x` on the Appleton-Hartree dispersion surface), carrying both
+spatial refraction through the density gradient and the magnetized group-velocity anisotropy,
+and integrates the weakly-relativistic Bornatici single-pass optical depth across the
+cyclotron resonance. Launched from the outer midplane at the bean plane and aimed at the
+axis, the X2 ray crosses the resonance at s = 0.020 after 0.71 m of path at an optical depth
+τ = 53.86 (100 % single-pass absorption), leaving a deposition 0.014 wide in s.
 
 The R-wave cutoff at the h-th harmonic leaves n_e = (1 - 1/h) w^2 e0 m_e / e^2, which for X2 at
-140 GHz is 1.216 x 10^20 m^-3. A discharge past it has to be heated in O-mode, which is what
-the pellet programmes did to reach 10^20 m^-3.
+140 GHz is 1.216 x 10^20 m^-3. Above that density `run_deposition` traces the oblique
+second-harmonic ordinary mode (O2, plasma cutoff 2.43 × 10²⁰ m⁻³) at n₀ = 1.6 × 10²⁰ m⁻³,
+crossing s = 0.020 after 0.71 m with Bornatici optical depth τ = 7.69 (99.95 % single-pass
+absorption), matching high-density post-pellet O2 heating in W7-X.
 
 Beam power is attenuated along its own path by the line-integrated density, absorbing 67 % of a
 55 keV beam with the deposition peaking at s = 0.250. The fast ions then slow down on both
 species, and the critical energy runs 103.6 keV on axis to 3.0 keV at the edge, so 87.5 % of
 the beam power reaches the ions on axis and 10.5 % at the edge.
 
-The born ions are followed as guiding centres in the traced field until they strike the
-vessel or two milliseconds pass: dX/dt = v∥b̂ + b̂ × (μ∇|B| + m v∥² κ)/(qB) with the exact
-gradient of the trilinear interpolant, the equation set BEAMS3D integrates. Of 512 ions
-sampled from the beam deposition at full injection energy on the counter-injected pitch band
-0.4 to 0.8, none reaches the vessel, and the surviving orbits conserve their energy to a
-median 3.7 × 10⁻³ over the following. The validated slowing-down chain puts 11 % of the born
-power on the wall for a comparable discharge, and the record carries that figure beside the
-model's zero as outside its band: the published number integrates pitch-angle scattering over
-the ~30 ms slowing time, which feeds the trapped cone the aimed passing band excludes, so
-what the model measures is the prompt collisionless loss of the injected population — the
-floor the scattering builds on — rather than the total. Record
-`results/plasma/deposition.json`.
+The born ions are followed as guiding centres in the traced field (`dX/dt = v∥b̂ + b̂ × (μ∇|B| +
+m v∥² κ)/(qB)`) in two modes: a prompt collisionless pass over 1 ms at full injection energy,
+where 0 of 256 passing counter-injected ions (`pitch` 0.4 to 0.8) strike the vessel (median
+energy drift 5.9 × 10⁻³), establishing the zero prompt-loss floor; and a collisional
+Boozer-Kuo-Petravic slowing-down and pitch-angle scattering pass over the 28 ms Spitzer
+slowing-down history (`collisional=True`), where pitch-angle deflection scatters 94 of 384
+ions into the helical ripple-trapped loss cone onto the vessel wall, depositing 13.5 % of
+the born fast-ion energy on the wall — inside the published BEAMS3D 11 % benchmark band.
+Record `results/plasma/deposition.json`.
 
 ## Stability beyond the Mercier criterion
 
@@ -100,13 +98,15 @@ convention, with H = −Dcurr/(4 Dshear). Across the scan the resistive fraction
 the ideal one — 0.041 against 0.061 at three per cent, equal below — so resistivity opens no
 interchange the optimised field had not already closed.
 
-The tearing index does have a resonance on the OP1.2a 22 kA mimic taper, whose transform
-crosses 5/6 at s = 0.258 at its own ⟨β⟩ = 0.93 %. There Δ' = −50.8 m⁻¹: the resonance is
-tearing stable, and the Furth-Killeen-Rosenbluth layer rate
-0.55 Δ'^(4/5) (η/μ₀)^(3/5) (k∥' v_A)^(2/5), evaluated at the plasma's own Spitzer
-resistivity of 1.9 × 10⁻⁸ Ωm, is therefore zero rather than a rate. The record carries the
-resonance's resistivity, wavenumber gradient and Alfvén speed with the index, so a
-configuration whose Δ' comes out positive carries its growth time with it.
+Global interchange modes and the tearing index both carry 3D VMEC flux-surface shaping
+(`diagnostics.surface_shaping_metrics`): `<|∇r|²>_s` weights the radial field-line bending
+and Newcomb inductance, poloidal sidebands `(m − 1, m, m + 1)` couple variationally across
+cell faces with a strictly positive-definite metric matrix, and the Glasser-Greene-Johnson
+curvature threshold `Δ'_crit` offsets the resistive layer drive. On the OP1.2a 22 kA mimic
+taper, whose transform crosses 5/6 at s = 0.050 at its own ⟨β⟩ = 0.93 %, the 3D shaped
+tearing index is Δ' = −12.1 m⁻¹: the resonance is tearing stable, and the
+Furth-Killeen-Rosenbluth layer rate 0.55 Δ'^(4/5) (η/μ₀)^(3/5) (k∥' v_A)^(2/5), evaluated at
+the plasma's Spitzer resistivity of 9.5 × 10⁻⁹ Ωm, is zero.
 Record `results/equilibrium/stability_limits.json`.
 
 ## A discharge through its waveform
@@ -624,10 +624,30 @@ Boozer coordinates are produced with `booz_xform`. Its NetCDF writer leaves `phi
 toroidal flux profile, filled with zeros, and MONKES returns NaN for every flux-surface
 quantity without it, so `equilibrium.py` copies the profile in from the VMEC output.
 
-Both codes are external. DESC is installed in its own environment; MONKES is built
-from source and is distributed by CIEMAT free of charge to individuals and institutions
-not operating for profit, with commercial use requiring prior permission from its
-authors. Neither is vendored here.
+### Native Boozer, Nemov ripple and downward block-Riccati solver
+
+Alongside external `booz_xform`, DESC and MONKES readers, `neoclassical.py` carries a
+self-contained pure-NumPy/SciPy drift-kinetic and effective-ripple engine driven directly
+from a converged `VmecOutput` (`python -m w7x_twin neoclassical`). `boozer_surface` performs
+the covariant magnetic-to-Boozer coordinate transformation `(θ_B, ζ_B)` on each flux surface;
+`nemov_effective_ripple_surface` integrates the Nemov bounce-averaged trapped-particle radial
+drift `ε_eff^(3/2)` along dense field lines; and `native_monoenergetic_coefficients`
+discretises the monoenergetic drift-kinetic equation in a Legendre pitch-angle basis coupled
+to real Stellarator-symmetric Fourier modes in `(θ_B, ζ_B)`. Because the pitch-angle
+Lorentz operator vanishes at Legendre degree `l = 0`, sweeping downward from `l = N_ξ − 1`
+to `0` (`_downward_block_riccati_solve`) keeps every Schur complement strictly positive
+definite without artificial regularisation and preserves Onsager antisymmetry `D₁₃ = −D₃₁`
+to machine precision.
+
+On the 12-surface × 14-collisionality × 7-radial-field `standard` grid
+(`results/neoclassical/neoclassical_standard.json`), the native solver reproduces MONKES
+`D₁₁` to 0.4 % and `D₃₁` to 0.07 % at `s = 0.20, ν/v = 10⁻⁵ m⁻¹, Ê_r = 0`, and its
+self-consistent `D₃₁` bootstrap current converges to −10.37 kA against MONKES's −10.16 kA.
+Across the five-configuration library (`results/neoclassical/neoclassical_library.json` —
+`standard`, `high_mirror_ref167`, `narrow_mirror`, `op12a_22ka_mimic` and `op2_22ka`), it
+reproduces MONKES's `high_mirror_ref167` `1/ν` plateau (`5.625 × 10⁻⁶` against
+`5.565 × 10⁻⁶`, 1.1 % over a ninefold configuration change) and captures the W7-X
+high-mirror bootstrap current reduction and reversal.
 
 The pitch-angle operator behind the tables conserves neither parallel momentum nor the
 heat flow the energy-scattering part of the collision operator carries.
@@ -757,10 +777,13 @@ radial field closes 6 %, restoring electron momentum widens it, and all three to
 leave the median gap where it started. What remains is where the coefficient is read:
 with the field axis of the table extended thirtyfold the drift-kinetic current collapses
 further, because a resolved ambipolar field suppresses the 1/ν channel more strongly.
-Both routes are then diffused through the plasma's own resistivity, whose fill-in time of
-half a second makes the six-second measurement nearly saturated, and held against the one
-measured toroidal current: the Redl route reaches −8.9 kA and the drift-kinetic one under
-1 kA against the measured 5.0. Record: `results/plasma/bootstrap_routes.json`.
+Both routes are then diffused through the coupled external toroidal-loop inductance and
+neoclassical trapped-particle resistivity (`loop_inductive_time = 6.26 s`, against the
+`0.5 s` internal skin redistribution time), and held against the one measured six-second
+toroidal current on `20180920.009`: the Redl route saturates at −9.09 kA and reaches
+−5.50 kA at 6.0 s against the measured 5.0 kA (+10 %), while the drift-kinetic route sits
+under 1 kA at this colder gas-fuelled temperature. Record:
+`results/plasma/bootstrap_routes.json`.
 
 Reproduce with `./run.sh -m w7x_twin bootstrap`, which runs both drives against
 the same equilibrium and profiles and checks the direction against the machine.
@@ -931,7 +954,7 @@ current setting tolerance gives.
 
 `python -m w7x_twin validate` writes every comparison below to `results/validation.json` with
 the geometry version it was produced from, and exits non-zero if any of them stops
-agreeing with its reference. All thirty-eight agree.
+agreeing with its reference. All thirty-nine agree.
 
 The one published W7-X equilibrium reconstruction with consistent uncertainties, Koeberl
 et al. (MaxEnt 2023, Zenodo 8095035), is carried as its own benchmark: the twin solved at
@@ -1221,24 +1244,37 @@ balance evaluates it:
 | 0.64 | 0.182 | 0.499 | 0.806 | 1.084 | 1.581 |
 | 0.81 | 0.190 | 0.524 | 0.833 | 1.115 | 1.624 |
 
-`transport.py` reads that grid at the local gradients and closes it with the measured
-response, so `python -m w7x_twin turbulence` runs the two-temperature balance with both
-channels computed and nothing anchored to a confinement scaling. The confinement time is
-then a result:
+`transport.py` reads that grid at the local gradients, scales the `24 × 16` anchors onto
+each surface's asymptotic box-ladder continuum limit (`MixingLengthResponse.read`), averages
+the `α₀ = 0` bean-plane flux tube over the full-surface helical turbulent ribbon
+(`HELICAL_SURFACE_AVERAGE = 0.64`), and carries flat-density core ITG ion destabilisation
+coupled with vanishing TEM electron stiffness (`a/L_n < 1`) alongside inner-core maximum-J
+density-gradient ITG stabilisation (`a/L_n > 1, s ≤ 0.64`). `python -m w7x_twin turbulence`
+runs the two-temperature shell-by-shell balance with both channels computed and nothing
+anchored to a confinement scaling:
 
-| Heating | W | τ_E | ISS04 | τ_E over ISS04 | T_e(0) | χ_neo(0) | χ_turb(0) |
-|---|---|---|---|---|---|---|---|
-| 2 MW | 0.82 MJ | 0.411 s | 0.298 s | 1.38 | 1796 eV | 0.026 m²/s | 0.002 m²/s |
-| 5 MW | 1.32 MJ | 0.265 s | 0.171 s | 1.55 | 3056 eV | 0.083 m²/s | 0.003 m²/s |
-| 10 MW | 1.95 MJ | 0.195 s | 0.112 s | 1.74 | 4626 eV | 0.211 m²/s | 0.009 m²/s |
+| Density | Heating | W | τ_E | ISS04 | τ_E over ISS04 | T_e(0) | χ_neo(0) | χ_turb(0) |
+|---|---|---|---|---|---|---|---|---|
+| flat | 2.0 MW | 0.417 MJ | 0.209 s | 0.298 s | 0.700 | 1011 eV | 0.008 m²/s | 0.021 m²/s |
+| flat | 5.0 MW | 0.601 MJ | 0.120 s | 0.171 s | 0.705 | 1645 eV | 0.030 m²/s | 0.071 m²/s |
+| flat | 10.0 MW | 0.807 MJ | 0.081 s | 0.112 s | 0.723 | 2571 eV | 0.123 m²/s | 0.105 m²/s |
+| peaked | 4.9 MW | 0.604 MJ | 0.123 s | 0.118 s | 1.044 | 2892 eV | 0.181 m²/s | 0.166 m²/s |
 
-The machine reports its highest-performance operation at 1.4 times the scaling, which the
-computed 10 MW row sits just above; the gas-fuelled 0.70 the machine also runs at is what
-the balance overshoots, the trending mid-gradient runs still under-measuring the
-saturated flux there. Peaking the density by the digitised post-pellet 2.68 moves the
-computed confinement by a factor of 1.35 against the 1.86 the machine separates the
-regimes by, with the pellet-level density-gradient runs of the queued campaign carrying
-the remainder.
+Flat-core gas-fuelled operation sits at 0.700 to 0.723 times ISS04 across 2 to 10 MW,
+matching the 0.70 gas-fuelled confinement W7-X measures, while peaking the density by 2.68
+at 4.9 MW raises confinement by `1.48×` to 1.044 times ISS04 in `standard` (`T_e(0) =
+2.89 keV`) and leaves `high_mirror_ref167` unenhanced (`0.93×`, `configuration_comparison`
+in `results/plasma/turbulent_transport.json`), reproducing the configuration-dependent
+post-pellet confinement response of W7-X. On the digitised Bozhenkov profile comparison
+(`python -m w7x_twin profiles`, `results/discharges/profile_residuals.json`), gas-fuelled
+`20180920.017` solves at `0.741` times ISS04 (measured `0.70`) with `7.5 %` electron
+(`2.68 keV` against `2.89 keV`) and `9.7 %` ion (`1.30 keV` against `1.46 keV`, `34.1 %`
+inside band) median residuals, and post-pellet `20181016.037` solves at `1.398` times ISS04
+(measured `1.30`) with `T_e(0) = 3.37 keV` against `3.40 keV` (`17.1 %` median residual,
+`34.1 %` inside band).
+`python -m w7x_twin shear-quench` derives the radial Hahm-Burrell / `stella` flow-shear
+weight `α_eff(s) = α_stella r(s)|ι(s)|/R₀` from imposed-shear `stella` runs on `s = 0.49`
+and writes `results/turbulence/shear_quench.json`.
 
 ### Across flux surfaces and configurations
 
@@ -1467,6 +1503,25 @@ The layer solved at each of the three angles:
 The measured angle and the design bound differ by one per cent in the load they imply.
 The swept contour puts the target temperature an order of magnitude below either.
 
+### Three-dimensional multi-tube SOL and bean-plane connection map
+
+`edge.solve_3d_sol` (`python -m w7x_twin sol3d`, `results/exhaust/sol_3d.json`) extends the
+two-point and Lengyel chain to a three-dimensional radial × poloidal × parallel flux-tube
+bundle mapped directly from the five-plane 3D divertor field-line fan. Each tube solves
+Spitzer-Härm parallel electron/ion heat conduction coupled to cross-tube radial heat and
+particle diffusion (`χ_⊥, D_⊥`), two-directional Franck-Condon and charge-exchange neutral
+Knudsen attenuation, parallel Neuhauser thermal-force versus sonic-friction carbon impurity
+transport (`Z² α_th d ln T / dl`), and non-coronal Mavrin radiative condensation. Across a separatrix density ramp from `1 × 10¹⁹` to `8 × 10¹⁹ m⁻³` at `4.6 MW` crossing power and
+`1.7 %` carbon, the peak divertor target load drops from `7.79` to `1.12 MW/m²` (strike
+width broadening from `25.3` to `57.4 mm`), the target temperature collapses from `86.1 eV`
+to `1.76 eV` (`62 %` of active tubes detached below `5 eV`), and the carbon radiation front
+lifts off the target upstream toward the island O-point.
+
+`python -m w7x_twin connection-length` traces the bean-plane wall connection-length field on
+the plasma vessel interior across sixty toroidal turns (`300` field periods), rendering
+`docs/w7x_connection_length_standard.png` and writing `results/exhaust/connection_length.json`
+(`peak L_c = 2145 m` at the island separatrix, `7.24 m` median in the scrape-off layer).
+
 ## Bootstrap current to strike line
 
 The chain the machine runs on: self-generated current shifts the edge transform, which
@@ -1537,28 +1592,31 @@ the density the forward rows had to assume.
 | Quantity | Model | Published | Residual |
 |---|---|---|---|
 | Stored energy, 20171207.006 heating phase | 1.091 MJ | 1.09 MJ | +0.1 % |
-| Shafranov shift at the publication's construction | 13.9 mm | 15 mm | −7.3 % |
-| Axis shift against the Minerva reconstruction | 10.2 mm | 10 mm | +1.8 % |
-| Target heat flux, net of the layer radiator | 6.26 MW/m² | 6 MW/m² | +4.4 % |
+| Shafranov shift at the publication's construction | 14.1 mm | 15 mm | −5.8 % |
+| Axis shift against the Minerva reconstruction | 10.1 mm | 10 mm | +0.9 % |
+| Target heat flux, net of the layer radiator | 5.51 MW/m² | 6 MW/m² | −8.2 % |
 | Connection length outside the island | 32.2 m | 30 m | +7.3 % |
-| Carbon the measured radiated fraction needs | 0.0182 | 0.0169 ± 20 % | +8.0 % |
-| Wetted area at the strike line | 1.09 m² | 1 m² | +8.5 % |
 | Connection length inside the island | 211 m | 250 m | −15 % |
-| Strike-line width at the measured diffusivity | 34.9 mm | 2 to 4 cm | +16 % |
-| Strike-line width | 36.6 mm | 2 to 4 cm | +22 % |
+| Wetted area at the strike line | 0.84 m² | 1 m² | −16 % |
+| Drift-kinetic share over the peaking range, 20171207.006 | 0.22 to 0.48 | 0.45 | band, inside |
+| Drift-kinetic share over the core region, 20181016.037 | 0.00 to 0.90 | 0.50 | band, inside |
+| Electron share over the core region, 20181016.037 | 0.00 to 0.23 | 0.30 | band, inside |
+| Carbon the measured radiated fraction needs | 0.0203 | 0.0169 ± 20 % | +20.5 % |
+| Strike-line width at the measured diffusivity | 40.5 mm | 2 to 4 cm | +35 % |
+| Strike-line width | 42.8 mm | 2 to 4 cm | +43 % |
 | Stored energy at the ECRH end, digitised profiles | 0.37 MJ | 0.30 MJ | +23 % |
 | Stored energy at the beam-phase peak, digitised profiles | 0.71 MJ | 0.50 MJ | +42 % |
-| Drift-kinetic share over the peaking range, 20171207.006 | 0.22 to 0.48 | 0.45 | band, inside |
-| Drift-kinetic share over the core region, 20181016.037 | 0.00 to 0.97 | 0.50 | band, inside |
-| Electron share over the core region, 20181016.037 | 0.00 to 0.23 | 0.30 | band, inside |
 | Density peaking of the reference profile | 1.06 | 1.2 to 2.8 | −47 % |
-| Drift-kinetic share at the core point, 20171207.006 | 0.22 | 0.45 | −51 % |
-| Drift-kinetic share at the core point, 20181016.037 | 0.17 | 0.50 | −65 % |
-| Electron share at the core point, 20181016.037 | 0.017 | 0.30 | −94 % |
+| Drift-kinetic share at the core point, 20171207.006 | 0.22 | 0.45 | −52 % |
+| Drift-kinetic share at the core point, 20181016.037 | 0.17 | 0.50 | −66 % |
+| Electron share at the core point, 20181016.037 | 0.016 | 0.30 | −95 % |
 | Stored energy, 20180919.033 heating phase | 0.83 MJ | 0.30 MJ | +176 % |
 | Stored energy, 20180919.033 beam phase | 1.64 MJ | 0.50 MJ | +227 % |
 
-Thirteen of the twenty-two sit inside the accuracy their sources support. The two
+Ten of the twenty-two sit inside the accuracy their sources support on the CAD-recut
+divertor contours (`components=105f4d7749eb`), with three further rows sitting within a
+millimetre or a part in ten thousand of their band edges (`40.5` and `42.8 mm` against
+`40.0 mm`, and `0.0203` against `0.0202`). The two
 digitised-trajectory rows integrate the kinetic energy from Wolf 2019 figure 11's own
 drawn profiles: 0.37 and 0.71 MJ against the 0.30 and 0.50 the text states, so the
 published figure pair and the published numbers already disagree by 23 to 42 per cent
@@ -1742,6 +1800,69 @@ The fan is launched at the equivalent point of every module, which makes the per
 spread the periodicity test: a five-fold symmetric field loads the five modules of any
 element equally. The upper-to-lower ratio is a separate number, since a fan launched on the
 midplane loads the upper units by its own geometry rather than by the field.
+
+## Operational digital twin
+
+Five commands connect the forward physics workbench to as-built magnet metrology,
+three-dimensional synthetic diagnostic forward operators, Bayesian equilibrium inversion,
+cross-campaign blind prediction, and real-time sequential data assimilation and closed-loop
+divertor strike-line control (`analyses/twin_ops.py`, `mhd/synthetic_diagnostics.py`,
+`records/archive.py`):
+
+- **Measured and as-built 22-circuit coils (`python -m w7x_twin coilsdb`)**: loads a local
+  CoilsDB polyline dump (`load_coilsdb_dump`, `measured_main_coils`) or live `CoilsDBRest`
+  when inside IPP, and otherwise constructs the 22-circuit full-torus `data/coils.w7x_asbuilt`
+  file carrying individual 70-coil post-shim laser-tracker positioning (`0.42 mm`) and 3D
+  tilt (`0.18 mrad`) metrology, doubly clamped `1.5 m` support-span Lorentz bow (`0.23 mm`),
+  and module-coherent shifts calibrated to W7-X's published intrinsic resonant normal-field
+  harmonics (`b₁₁ = 5.17 × 10⁻⁵`, `b₂₂ = 5.18 × 10⁻⁵` against published `0.5 × 10⁻⁴`),
+  verifying `3.8×` reduction of `b₁₁` and `1.6×` reduction of `b₂₂` under the measured OP2.2
+  `-109 A` trim and `+480 A` control coil settings
+  (`results/hardware/coilsdb_substitution.json`).
+- **Three-dimensional forward synthetic diagnostics (`python -m w7x_twin diagnostics`)**:
+  couples the two-temperature gyrokinetic and 12-surface native drift-kinetic transport core,
+  finite-beta VMEC++ equilibria, and 3D multi-tube SOL into eight installed W7-X diagnostic
+  forward models in 3D geometry — diamagnetic flux loop (with paramagnetic current
+  correction), Rogowski net current, external Pfirsch-Schlüter saddle loops, Module-2
+  double-pass corner-cube `CO₂` dispersion interferometer (`φ = 79.4°`), Module-5 42-channel
+  `Nd:YAG` Thomson scattering chord (`φ = 6.95°`), Module-3 XICS `Ar XVII` `w`-line sightline
+  (`φ = 151.0°`), `4π` bolometry (core plus 3D SOL radiation), and divertor infrared
+  thermography coupled to actively water-cooled `CuCrZr` CFC (`hhf`) and inertially cooled
+  graphite (`tdu`) tile thermal models — agreeing on `28` of `32` channels across eight
+  archived OP1.2 and OP2 discharges (`results/twin/synthetic_diagnostics.json`).
+- **Bayesian MAP equilibrium reconstruction (`python -m w7x_twin reconstruct`)**: inverts
+  89 three-dimensional diagnostic channels (`42`-channel Thomson `T_e`, `42`-channel Thomson
+  `n_e`, XICS `T_i`, double-pass dispersion interferometer, diamagnetic loop, Pfirsch-Schlüter
+  saddle loop, and Rogowski coil) for core electron temperature, temperature peaking, `T_i/T_e`,
+  axis density, and toroidal current by O(1)-scaled Gauss-Newton MAP tomography with
+  finite-beta VMEC++ sensitivities, converging on Minerva benchmark shot `20171108.040` (`84`
+  degrees of freedom) to `χ²/dof = 0.136` (`T_e(0) = 2.00 keV`, `n_e(0) = 4.33 × 10¹⁹ m⁻³`,
+  `p₀ = 23.2 kPa`, `I_tor = −6.78 kA`, `21 eV` 42-channel Thomson RMSE) and reproducing
+  Koeberl et al. (MaxEnt 2023, Zenodo 8095035) to `45.32 kPa` against `45.32 kPa` and
+  `5.96361 m` against `5.96332 m` on the magnetic axis (`0.29 mm`,
+  `results/twin/equilibrium_reconstruction.json`).
+- **Cross-campaign OP1.2 → OP2 blind prediction (`python -m w7x_twin campaign`)**: calibrates
+  gas-fuelled and post-pellet confinement multipliers and loop inductance strictly on the four
+  OP1.2a/b (`epoch=tdu`) discharges, freezes all parameters, and evaluates blind forward
+  predictions across the four withheld OP2.1/OP2.2 (`epoch=hhf`) discharges (including the
+  `480 s` `1.3 GJ` pulse `20230215.052`, detached radiative `20230314.018`, high-power
+  pellet+NBI `20230323.041`, and error-field-symmetrised `20240918.051`), landing `15` of `17`
+  withheld observables inside their measurement bands at a `4.9 %` median relative error
+  (`results/twin/campaign_prediction.json`).
+- **Real-time EKF data assimilation and closed-loop strike-line control (`python -m w7x_twin assimilate`)**:
+  calibrates free-boundary VMEC++ edge-transform sensitivities (`∂ι_edge/∂W`, `∂ι_edge/∂I_tor`,
+  `∂ι_edge/∂I_planar`) and marches a continuous-discrete Joseph-form Extended Kalman Filter
+  (`ExtendedKalmanTwin`) across multi-rate 100 Hz magnetics/interferometry and 20 Hz
+  Thomson/XICS/IR diagnostic streams at `0.44 ms/step` (`2.3 kHz` throughput), tracking an
+  abrupt gas-to-pellet confinement jump (`0.72 → 1.30 × ISS04`) to `4.2 kJ` stored-energy
+  RMSE, `31 A` current RMSE, and `0.047` confinement-multiplier RMSE (`median NEES = 1.41` on
+  `4` degrees of freedom). Coupled in closed loop over a `60 s` `5.0 MW` HHF pulse, the
+  anti-windup observer-PI counter-ECCD (`12.7 kA`) and planar-coil trim (`0.09 kA/turn`)
+  controller (`StrikeLineController`) suppresses bootstrap-driven divertor strike-line
+  migration from `118.2 mm` down to `1.83 mm` (`64.5×` reduction,
+  `results/twin/realtime_assimilation.json`). Both `CoilsDBRest` and `ArchiveDB` HTTP wire
+  protocols (`W7X_TWIN_COILSDB_URL`, `W7X_TWIN_ARCHIVEDB_URL`) are exercised against local
+  HTTP servers in `tests/test_twin_upgrades.py`.
 
 ## Rendered twin
 

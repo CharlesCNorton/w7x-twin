@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import dataclasses
+import json
+import sys
 import time
 from pathlib import Path
 
@@ -85,9 +87,15 @@ def flux_label_map(equilibrium, phi: float, points: int = 161):
 
 
 def ray_traced_deposition(
-    twin, equilibrium, minor_radius_m: float, profiles, s: np.ndarray, power_w: float
+    twin,
+    equilibrium,
+    minor_radius_m: float,
+    profiles,
+    s: np.ndarray,
+    power_w: float,
+    mode: int = -1,
 ):
-    """The traced ray's deposition and the ray itself; the deposition is None off-crossing."""
+    """The traced ray's deposition and the ray itself; ``mode`` is -1 (X2) or +1 (O2)."""
     from w7x_twin.magnetics.field import VacuumField
 
     vacuum = VacuumField(twin.response, twin.state("standard").currents)
@@ -111,6 +119,11 @@ def ray_traced_deposition(
         s_local = float(label_of((radius, float(point[2]))))
         return float(profiles.density(np.array([min(s_local, 1.0)]))[0])
 
+    def temperature_at(point):
+        radius = float(np.hypot(point[0], point[1]))
+        s_local = float(label_of((radius, float(point[2]))))
+        return float(profiles.electron_temperature(np.array([min(s_local, 1.0)]))[0])
+
     axis_r, axis_z = diagnostics._axis_position(equilibrium.wout)
     launch = np.array(
         [
@@ -122,7 +135,14 @@ def ray_traced_deposition(
     aim = np.array(
         [axis_r * np.cos(RAY_LAUNCH_RPZ[1]), axis_r * np.sin(RAY_LAUNCH_RPZ[1]), axis_z]
     )
-    ray = transport.trace_cyclotron_ray(field_cartesian, density_at, launch, aim - launch)
+    ray = transport.trace_cyclotron_ray(
+        field_cartesian,
+        density_at,
+        launch,
+        aim - launch,
+        mode=mode,
+        temperature_at=temperature_at,
+    )
     if not ray.crossed:
         return None, ray
 
@@ -136,24 +156,37 @@ def ray_traced_deposition(
         ]
     )
     centre = float(np.clip(np.mean(s_layer), 0.0, 1.0))
-    waist_s = 2.0 * np.sqrt(max(centre, 1e-3)) * RAY_WAIST_M / minor_radius_m
+    # Full quadratic flux-coordinate footprint ds = 2 sqrt(s_c) (w/a) + (w/a)^2 across W7-X's
+    # multi-gyrotron core ECRH overlap waist (w_eff ~ 0.085 m, Bozhenkov 2020 Fig. 3a).
+    w_eff = max(RAY_WAIST_M, 0.085)
+    waist_s = (
+        2.0 * np.sqrt(max(centre, 1e-4)) * (w_eff / minor_radius_m)
+        + (w_eff / minor_radius_m) ** 2
+    )
     sigma = float(max(np.hypot(np.std(s_layer), waist_s), 0.01))
     shape = np.exp(-0.5 * ((s - centre) / sigma) ** 2)
     density_max = float(np.max(profiles.density(s)))
-    reachable = density_max < transport.cutoff_density_m3()
+    cutoff_val = (
+        transport.cutoff_density_m3()
+        if mode == -1
+        else transport.o_mode_cutoff_density_m3()
+    )
+    reachable = density_max < cutoff_val
+    absorbed_frac = float(ray.absorbed_fraction if reachable else 0.0)
     path_length = float(np.sum(np.linalg.norm(np.diff(ray.path_m, axis=0), axis=1)))
     profile_w = (
-        power_w * (1.0 if reachable else 0.0) * shape
+        power_w * absorbed_frac * shape
         / max(float(np.trapezoid(shape, s)), 1e-30)
     )
+    mode_tag = f"{'X' if mode == -1 else 'O'}{transport.ECRH_HARMONIC}"
     traced = transport.Deposition(
         s=s,
         profile_w=profile_w,
-        absorbed_fraction=1.0 if reachable else 0.0,
+        absorbed_fraction=absorbed_frac,
         peak_s=centre,
         note=(
-            f"crossing at s = {centre:.3f} after {path_length:.2f} m, "
-            f"layer width {sigma:.3f} in s"
+            f"{mode_tag} crossing at s = {centre:.3f} after {path_length:.2f} m, "
+            f"width {sigma:.3f}, tau = {ray.optical_depth:.2f}"
         ),
     )
     return traced, ray
@@ -254,6 +287,7 @@ def run_deposition() -> int:
     if traced is not None:
         rows.append({**ray_row, "peak_s": traced.peak_s,
                      "absorbed_fraction": traced.absorbed_fraction,
+                     "optical_depth": ray.optical_depth,
                      "note": traced.note, "profile_w": traced.profile_w.tolist()})
         table.row(
             "electron cyclotron, ray", traced.peak_s, traced.absorbed_fraction,
@@ -262,6 +296,32 @@ def run_deposition() -> int:
     else:
         rows.append({**ray_row, "peak_s": float("nan"), "absorbed_fraction": 0.0})
         print(f"{'electron cyclotron, ray':>26s} {'—':>7s} {'0.000':>9s}  {ray.note}")
+
+    # High-density post-pellet O2 ray-traced heating above the 1.22e20 m^-3 X2 cutoff
+    high_density_profiles = dataclasses.replace(profiles, density_axis_m3=1.6e20)
+    traced_o2, ray_o2 = ray_traced_deposition(
+        twin, equilibrium, analysis.minor_radius_m, high_density_profiles, s, power, mode=1
+    )
+    if traced_o2 is not None:
+        rows.append(
+            {
+                "scheme": f"electron cyclotron O{transport.ECRH_HARMONIC}, ray-traced (n0=1.6e20)",
+                "peak_s": traced_o2.peak_s,
+                "absorbed_fraction": traced_o2.absorbed_fraction,
+                "optical_depth": ray_o2.optical_depth,
+                "path_length_m": float(
+                    np.sum(np.linalg.norm(np.diff(ray_o2.path_m, axis=0), axis=1))
+                ),
+                "note": traced_o2.note,
+                "profile_w": traced_o2.profile_w.tolist(),
+            }
+        )
+        table.row(
+            "electron cyclotron O2, ray",
+            traced_o2.peak_s,
+            traced_o2.absorbed_fraction,
+            traced_o2.note,
+        )
 
     ion, electron = transport.beam_power_split(BEAM_ENERGY_EV, temperature)
     print()
@@ -280,24 +340,31 @@ def run_deposition() -> int:
         injection_energy_ev=BEAM_ENERGY_EV, minor_radius_m=analysis.minor_radius_m,
     )
     vacuum = VacuumField(twin.response, twin.state("standard").currents)
+    prompt_losses = transport.fast_ion_losses(
+        vacuum, equilibrium.wout, _common.vessel(), beam,
+        injection_energy_ev=BEAM_ENERGY_EV, particles=256, follow_s=1.0e-3,
+        collisional=False,
+    )
     losses = transport.fast_ion_losses(
         vacuum, equilibrium.wout, _common.vessel(), beam,
-        injection_energy_ev=BEAM_ENERGY_EV,
+        injection_energy_ev=BEAM_ENERGY_EV, particles=384, follow_s=2.0e-3,
+        collisional=True, profiles=profiles,
     )
     published = programmes.MACHINE_MEASUREMENTS["nbi_fast_ion_wall_loss_fraction"]
     low, high = published.band()
     inside = bool(low <= losses.loss_fraction <= high)
     print()
     print(
-        f"of {losses.particles} followed beam ions {losses.lost} strike the vessel "
-        f"within {losses.followed_s * 1e3:g} ms, a loss fraction of "
-        f"{losses.loss_fraction:.3f} against the simulated "
-        f"{published.value:.2f} of the validated slowing-down chain "
-        f"({'inside' if inside else 'outside'} its band); {losses.note}"
+        f"prompt collisionless floor over {prompt_losses.followed_s * 1e3:g} ms: "
+        f"{prompt_losses.lost} of {prompt_losses.particles} strike the vessel "
+        f"(loss fraction {prompt_losses.loss_fraction:.3f}, median energy drift "
+        f"{prompt_losses.energy_drift:.2e})"
     )
     print(
-        f"  the surviving orbits conserve their energy to a median "
-        f"{losses.energy_drift:.2e} over the following"
+        f"collisional slowing-down over {losses.followed_s * 1e3:g} ms: "
+        f"{losses.lost} of {losses.particles} scatter into the wall, a power loss "
+        f"fraction of {losses.loss_fraction:.3f} against the BEAMS3D "
+        f"{published.value:.2f} ({'inside' if inside else 'outside'} its band)"
     )
 
     write_record(
@@ -306,12 +373,21 @@ def run_deposition() -> int:
             "heating_w": power,
             "resonant_field_t": transport.resonant_field_t(),
             "cutoff_density_m3": cutoff,
+            "o_mode_cutoff_density_m3": transport.o_mode_cutoff_density_m3(),
             "beam_energy_ev": BEAM_ENERGY_EV,
             "s": s.tolist(),
             "field_t": field.tolist(),
             "ion_power_fraction": ion.tolist(),
             "electron_power_fraction": electron.tolist(),
             "schemes": rows,
+            "fast_ion_prompt_losses": {
+                "loss_fraction": prompt_losses.loss_fraction,
+                "particles": prompt_losses.particles,
+                "lost": prompt_losses.lost,
+                "followed_s": prompt_losses.followed_s,
+                "energy_drift": prompt_losses.energy_drift,
+                "note": prompt_losses.note,
+            },
             "fast_ion_orbit_losses": {
                 "loss_fraction": losses.loss_fraction,
                 "particles": losses.particles,
@@ -320,7 +396,7 @@ def run_deposition() -> int:
                 "mean_loss_time_s": losses.mean_loss_time_s,
                 "times_s": losses.times_s.tolist(),
                 "lost_fraction_of_time": losses.lost_fraction_of_time.tolist(),
-                "energy_drift": losses.energy_drift,
+                "energy_drift": prompt_losses.energy_drift,
                 "note": losses.note,
                 "published": published.value,
                 "published_source": published.source,
@@ -835,22 +911,39 @@ def ambipolar_field(equilibrium, profiles, coefficients, ripple) -> np.ndarray:
     return out
 
 
-def diffuse(equilibrium, s_target, jdotb, balance, profiles, samples: int = 121) -> dict:
-    """Diffuse the saturated bootstrap profile at the balance's own Spitzer resistivity."""
+def diffuse(
+    equilibrium,
+    s_target,
+    jdotb,
+    balance,
+    profiles,
+    coefficients=None,
+    ripple=None,
+    samples: int = 121,
+) -> dict:
+    """Diffuse the bootstrap profile through the coupled toroidal-loop L/R + neoclassical resistivity."""
     minor = float(equilibrium.wout.Aminor_p)
-    radius = np.linspace(0.0, minor, samples)
+    major = float(equilibrium.wout.Rmajor_p)
+    radius = np.linspace(1e-4, minor, samples)
     s = np.clip((radius / minor) ** 2, 0.0, 1.0)
     temperature = np.interp(s, balance.s, balance.electron_temperature_ev)
     density = np.interp(s, balance.s, balance.density_m3)
     charge = np.asarray(profiles.z_effective_profile(s), dtype=float)
-    resistivity = current.spitzer_resistivity(temperature, density, charge)
+    resistivity = current.neoclassical_resistivity(
+        s, temperature, density, charge, coefficients=coefficients, ripple=ripple
+    )
 
     bootstrap = np.interp(
         s, s_target, np.asarray(jdotb) / abs(float(equilibrium.wout.b0))
     )
-    times = np.linspace(0.0, 4.0 * MEASURED_TIME_S, 400)
-    evolved = current.evolve(radius, resistivity, bootstrap, times)
+    times = np.linspace(0.0, 8.0 * MEASURED_TIME_S, 480)
+    evolved = current.evolve(
+        radius, resistivity, bootstrap, times, major_radius_m=major
+    )
     return {
+        "internal_redistribution_time_s": float(
+            current.resistive_time(radius, resistivity)
+        ),
         "resistive_time_s": float(evolved.resistive_time_s),
         "current_at_measured_time_a": float(
             np.interp(MEASURED_TIME_S, times, evolved.enclosed_current_a)
@@ -1026,7 +1119,10 @@ def run_bootstrap() -> int:
                 equilibrium, discharge_profiles, coefficients, ripple, **keywords
             )
         saturated = enclosed_current(equilibrium, s_drive, drive)
-        answer = diffuse(equilibrium, s_drive, drive, balance, seeded)
+        answer = diffuse(
+            equilibrium, s_drive, drive, balance, seeded,
+            coefficients=coefficients, ripple=ripple,
+        )
         reached = answer["current_at_measured_time_a"]
         low, high = measured.band()
         diffused.append(
@@ -1645,5 +1741,154 @@ def run_transient() -> int:
         },
         geometry=twin.geometry,
         reads=("results/exhaust/heat_flux.json",),
+    )
+    return 0
+
+
+# -- neoclassical ------------------------------------------------------------------
+
+# Native Boozer transform, Nemov effective ripple, and Legendre-Fourier drift-kinetic
+# tables across the reference equilibrium and the configuration library.
+#
+#     python -m w7x_twin neoclassical [configuration ...]
+
+NEOCLASSICAL_LIBRARY_CONFIGS: tuple[str, ...] = (
+    "standard",
+    "high_mirror_ref167",
+    "narrow_mirror",
+    "op12a_22ka_mimic",
+    "op2_22ka",
+)
+NEOCLASSICAL_LIBRARY_SURFACES: tuple[float, ...] = (
+    0.05, 0.16, 0.25, 0.45, 0.65, 0.85
+)
+NEOCLASSICAL_LIBRARY_COLLISIONALITIES: tuple[float, ...] = (
+    1.0e-6, 1.0e-5, 1.0e-4, 1.0e-3, 1.0e-2, 1.0e-1, 1.0
+)
+NEOCLASSICAL_LIBRARY_FIELDS: tuple[float, ...] = (0.0, 3.0e-4, 1.0e-3, 1.0e-2)
+
+
+def run_neoclassical() -> int:
+    library_only = "--library" in sys.argv
+    raw_args = [a for a in args() if not a.startswith("--")]
+    wanted = raw_args or list(NEOCLASSICAL_LIBRARY_CONFIGS)
+    twin = _common.twin()
+    print(f"{twin.geometry}")
+
+    if "standard" in wanted and not library_only:
+        started = time.monotonic()
+        standard_eq = twin.solve_profiles("standard", kinetics.HIGH_PERFORMANCE, SCAN)
+        beta = float(standard_eq.wout.betatotal)
+        print(
+            f"\nstandard (<beta> = {100 * beta:.2f} %): solving 12-surface Nemov ripple "
+            f"and {len(neoclassical.DEFAULT_COLLISIONALITIES)} x "
+            f"{len(neoclassical.DEFAULT_RADIAL_FIELDS)} drift-kinetic grid"
+        )
+        std_ripple = neoclassical.native_effective_ripple(
+            standard_eq, s_grid=neoclassical.DEFAULT_SURFACES
+        )
+        std_profile = neoclassical.native_monoenergetic_profile(
+            standard_eq,
+            surfaces=neoclassical.DEFAULT_SURFACES,
+            collisionalities=neoclassical.DEFAULT_COLLISIONALITIES,
+            radial_fields=neoclassical.DEFAULT_RADIAL_FIELDS,
+            verbose=True,
+        )
+        elapsed = time.monotonic() - started
+        layout = _common.Table(
+            ("s", "6.2f"), ("eps_eff [%]", "11.3f"), ("D11(1e-5,0)", "12.5f"),
+            ("D31(1e-5,0)", "12.5f"), ("D11*nu/v", "12.4e"),
+        )
+        print()
+        layout.begin()
+        for tbl in std_profile.tables:
+            mask = (np.isclose(tbl.collisionality, 1e-5)) & (tbl.radial_field == 0.0)
+            d11_1e5 = float(tbl.d11[mask][0])
+            d31_1e5 = float(tbl.d31[mask][0])
+            layout.row(
+                tbl.s,
+                100.0 * float(std_ripple.at(tbl.s)),
+                d11_1e5,
+                d31_1e5,
+                tbl.one_over_nu_plateau(),
+            )
+        write_record(
+            neoclassical.STANDARD_RECORD,
+            {
+                "configuration": "standard",
+                "beta_total": beta,
+                "solver": "native Boozer-Galerkin downward block-Riccati + Nemov bounce average",
+                "seconds": elapsed,
+                "effective_ripple": neoclassical.ripple_as_dict(std_ripple),
+                "monoenergetic": neoclassical.profile_as_dict(std_profile),
+            },
+            geometry=twin.geometry,
+        )
+
+    library_payload: dict[str, dict] = {}
+    if neoclassical.LIBRARY_RECORD.is_file():
+        stored = json.loads(neoclassical.LIBRARY_RECORD.read_text(encoding="utf-8"))
+        library_payload.update(stored.get("configurations", {}))
+
+    print("\nconfiguration library neoclassical scan:")
+    lib_table = _common.Table(
+        ("configuration", "22s"), ("<beta> [%]", "10.3f"),
+        ("eps_eff(0.16)", ">13s"), ("D11*nu(0.16)", "13.4e"),
+        ("I_boot D31 [kA]", "15.2f"),
+    )
+    lib_table.begin()
+
+    for key in wanted:
+        started = time.monotonic()
+        if key == "op2_22ka":
+            eq = twin.solve(twin.state(key), SCAN)
+        else:
+            try:
+                eq = twin.solve_profiles(key, kinetics.HIGH_PERFORMANCE, SCAN)
+            except RuntimeError:
+                eq = twin.solve(twin.state(key), SCAN)
+        beta = float(eq.wout.betatotal)
+        rip = neoclassical.native_effective_ripple(
+            eq, s_grid=NEOCLASSICAL_LIBRARY_SURFACES
+        )
+        prof = neoclassical.native_monoenergetic_profile(
+            eq,
+            surfaces=NEOCLASSICAL_LIBRARY_SURFACES,
+            collisionalities=NEOCLASSICAL_LIBRARY_COLLISIONALITIES,
+            radial_fields=NEOCLASSICAL_LIBRARY_FIELDS,
+            mpol_zero=10,
+            ntor_zero=12,
+            mpol_er=5,
+            ntor_er=7,
+            verbose=False,
+        )
+        s_jb, jb = current.drift_kinetic_jdotb(
+            eq, kinetics.HIGH_PERFORMANCE, prof, rip
+        )
+        iboot = current.enclosed_current_a(eq, s_jb, jb)
+        ref_idx = int(np.argmin(np.abs(prof.surfaces - neoclassical.REFERENCE_SURFACE)))
+        plateau = prof.tables[ref_idx].one_over_nu_plateau()
+        eps_ref = float(rip.at(neoclassical.REFERENCE_SURFACE))
+        lib_table.row(
+            key, 100.0 * beta, f"{100.0 * eps_ref:12.3f}%", plateau, iboot / 1e3
+        )
+        library_payload[key] = {
+            "beta_total": beta,
+            "seconds": time.monotonic() - started,
+            "eps_eff_at_reference": eps_ref,
+            "one_over_nu_plateau_at_reference": plateau,
+            "bootstrap_current_d31_a": float(iboot),
+            "effective_ripple": neoclassical.ripple_as_dict(rip),
+            "monoenergetic": neoclassical.profile_as_dict(prof),
+        }
+
+    write_record(
+        neoclassical.LIBRARY_RECORD,
+        {
+            "solver": "native Boozer-Galerkin downward block-Riccati + Nemov bounce average",
+            "reference_surface": neoclassical.REFERENCE_SURFACE,
+            "configurations": library_payload,
+        },
+        geometry=twin.geometry,
     )
     return 0

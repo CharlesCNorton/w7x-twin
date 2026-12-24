@@ -1,85 +1,88 @@
 {
   "geometry": {
-    "geometry": "c6a51d4a7d32",
+    "geometry": "8238f093297b",
     "epoch": "hhf",
     "coils": "a1810c5f12e7",
     "constructed": "77ab55b77de4",
     "grid": "dbbc11b5c45b",
-    "template": "38dd0e23ff00",
+    "template": "87594b3f5beb",
     "vessel": "864272f7575e",
-    "components": "e234e9cda35f"
+    "components": "105f4d7749eb"
   },
   "saturated": {
     "Redl analytic formula": {
-      "total_current_a": -12863.720802881717,
-      "mismatch": 0.04435845468491143
+      "total_current_a": -12867.127636921134,
+      "mismatch": 0.044276098686027894
     },
     "drift-kinetic D_31": {
-      "total_current_a": -9890.64501622402,
-      "mismatch": 0.02597538755462076
+      "total_current_a": -10366.439177919183,
+      "mismatch": 0.030089386076236138
     }
   },
   "attribution": [
     {
       "drive": "monoenergetic D_31 as solved",
-      "median_gap": 0.822404306207392,
-      "worst_gap": 1.5149332575073555,
-      "total_current_a": -7408.616077337734,
+      "median_gap": 0.8161365104703269,
+      "worst_gap": 1.509091413633568,
+      "total_current_a": -7847.058128937598,
       "share_of_gap_closed": 0.0
     },
     {
       "drive": "the profile's effective charge",
-      "median_gap": 0.822404306207392,
-      "worst_gap": 1.514951612195347,
-      "total_current_a": -7420.087283159271,
+      "median_gap": 0.8161365104703269,
+      "worst_gap": 1.5091091549323297,
+      "total_current_a": -7859.275278988878,
       "share_of_gap_closed": 0.0
     },
     {
       "drive": "the ambipolar radial field",
-      "median_gap": 0.7841301372237299,
-      "worst_gap": 1.539783569237018,
-      "total_current_a": -8844.014068253578,
-      "share_of_gap_closed": 0.04653935867647341
+      "median_gap": 0.7785346033583267,
+      "worst_gap": 1.5172670391946566,
+      "total_current_a": -9494.832280496803,
+      "share_of_gap_closed": 0.046073060853913717
     },
     {
       "drive": "electron momentum restored",
-      "median_gap": 0.9306434905430313,
-      "worst_gap": 1.398934800396741,
-      "total_current_a": -4676.766643230272,
-      "share_of_gap_closed": -0.13161310503685986
+      "median_gap": 0.9260817690989871,
+      "worst_gap": 1.3958414889958237,
+      "total_current_a": -4984.729096452912,
+      "share_of_gap_closed": -0.1347142998973303
     },
     {
       "drive": "all three together",
-      "median_gap": 0.8696286425627267,
-      "worst_gap": 1.3870346517520178,
-      "total_current_a": -6065.972567605617,
-      "share_of_gap_closed": -0.0574222873091641
+      "median_gap": 0.8675221728452143,
+      "worst_gap": 1.3836718493822169,
+      "total_current_a": -6449.149717857982,
+      "share_of_gap_closed": -0.06296209238975803
     }
   ],
-  "redl_total_current_a": -13571.636960756245,
+  "redl_total_current_a": -13572.55046222036,
   "diffused": [
     {
       "drive": "Redl analytic formula",
-      "saturated_a": -9086.198876357847,
-      "resistive_time_s": 0.5313395020166539,
-      "current_at_measured_time_a": -8895.595948927034,
-      "saturated_current_a": -8934.808416830087,
+      "saturated_a": -9093.202893284943,
+      "internal_redistribution_time_s": 0.38396718494677234,
+      "resistive_time_s": 6.255245393279983,
+      "current_at_measured_time_a": -5504.856130042546,
+      "saturated_current_a": -8936.508294196978,
       "within_published_accuracy": false
     },
     {
       "drive": "D_31 at no radial field",
-      "saturated_a": 696.4135184079564,
-      "resistive_time_s": 0.5313395020166539,
-      "current_at_measured_time_a": 714.8421133440738,
-      "saturated_current_a": 711.3676608402476,
+      "saturated_a": 556.430442989495,
+      "internal_redistribution_time_s": 0.38396718494677234,
+      "resistive_time_s": 6.255245393279983,
+      "current_at_measured_time_a": 404.8868026476597,
+      "saturated_current_a": 574.1629532912309,
       "within_published_accuracy": false
     },
     {
       "drive": "D_31 at the ambipolar field",
-      "saturated_a": 510.57465578992714,
-      "resistive_time_s": 0.5313395020166539,
-      "current_at_measured_time_a": 539.0193398459178,
-      "saturated_current_a": 533.286656324767,
+      "saturated_a": 220.16233823288948,
+      "internal_redistribution_time_s": 0.38396718494677234,
+      "resistive_time_s": 6.255245393279983,
+      "current_at_measured_time_a": 213.73226114356765,
+      "saturated_current_a": 247.88837412588026,
       "within_published_accuracy": false
     }
   ],
@@ -89,20 +92,20 @@
   "table_coverage": [
     {
       "s": 0.21,
-      "below_collisionality": 2.5125230251726044e-35,
-      "above_collisionality": 0.0017420995083795828,
+      "below_collisionality": 4.5928760274744414e-35,
+      "above_collisionality": 0.001196117708514338,
       "above_field": 0.0
     },
     {
       "s": 0.49,
-      "below_collisionality": 2.6002632508048757e-84,
-      "above_collisionality": 0.015827404609658022,
+      "below_collisionality": 3.61928011841614e-84,
+      "above_collisionality": 0.007921402118205658,
       "above_field": 0.0
     },
     {
       "s": 0.79,
       "below_collisionality": 0.0,
-      "above_collisionality": 0.04798442623287003,
+      "above_collisionality": 0.07315868649274058,
       "above_field": 0.0
     }
   ]

@@ -1,13 +1,13 @@
 {
   "geometry": {
-    "geometry": "c6a51d4a7d32",
+    "geometry": "8238f093297b",
     "epoch": "hhf",
     "coils": "a1810c5f12e7",
     "constructed": "77ab55b77de4",
     "grid": "dbbc11b5c45b",
-    "template": "38dd0e23ff00",
+    "template": "87594b3f5beb",
     "vessel": "864272f7575e",
-    "components": "e234e9cda35f"
+    "components": "105f4d7749eb"
   },
   "drive": "redl",
   "steps": [
@@ -15,113 +15,113 @@
       "temperature_scale": 0.0,
       "beta": 0.0,
       "bootstrap_current_a": 0.0,
-      "iota_edge": 0.9537044689265297,
-      "iota_axis": 0.8495852194753465,
+      "iota_edge": 0.9538348824063541,
+      "iota_axis": 0.8498610048609594,
       "lines": 69,
-      "median_arc_m": 0.9106785333403049,
-      "mean_arc_m": 0.8737232098705642,
-      "inner_arc_m": 0.7794821000756569,
-      "outer_arc_m": 0.9391488224774721,
-      "spread_arc_m": 0.07040075285725236,
+      "median_arc_m": 0.9112961100468826,
+      "mean_arc_m": 0.8786572019588218,
+      "inner_arc_m": 0.7825254238226818,
+      "outer_arc_m": 0.9398485158587948,
+      "spread_arc_m": 0.060317203975077734,
       "target_length_m": 1.0246543472148775,
-      "median_connection": 51.307492779272074,
+      "median_connection": 51.30703956891206,
       "per_module": [
         0,
         0,
-        68,
-        1,
+        69,
+        0,
         0
       ],
       "per_element": {
-        "divertor horizontal target, upper": 1,
-        "divertor vertical target, upper": 68
+        "divertor horizontal target, upper": 0,
+        "divertor vertical target, upper": 69
       },
-      "upper_fraction": 0.9855072463768116,
-      "resolution_floor_m": 0.021394197546215934
+      "upper_fraction": 1.0,
+      "resolution_floor_m": 0.021410356509369323
     },
     {
       "temperature_scale": 0.5,
-      "beta": 0.005510581266973251,
-      "bootstrap_current_a": -6847.74082647597,
-      "iota_edge": 0.9684474095792817,
-      "iota_axis": 0.8713158252254914,
-      "lines": 83,
-      "median_arc_m": 0.9068965239781095,
-      "mean_arc_m": 0.8840682668717944,
-      "inner_arc_m": 0.8057523448429098,
-      "outer_arc_m": 0.9461377095967931,
-      "spread_arc_m": 0.07515510270534154,
+      "beta": 0.005510495115043176,
+      "bootstrap_current_a": -6848.986180271159,
+      "iota_edge": 0.968971243402939,
+      "iota_axis": 0.8708263489817134,
+      "lines": 90,
+      "median_arc_m": 0.9175427361756995,
+      "mean_arc_m": 0.9176110180395415,
+      "inner_arc_m": 0.9103283070056732,
+      "outer_arc_m": 0.9250918729011559,
+      "spread_arc_m": 0.007724067499489877,
       "target_length_m": 1.0246543472148775,
-      "median_connection": 123.87919474071244,
+      "median_connection": 16.367825837255037,
       "per_module": [
         0,
         0,
-        81,
-        2,
+        90,
+        0,
         0
       ],
       "per_element": {
-        "divertor horizontal target, upper": 2,
-        "divertor vertical target, upper": 81
+        "divertor horizontal target, upper": 0,
+        "divertor vertical target, upper": 90
       },
-      "upper_fraction": 0.9759036144578314,
-      "resolution_floor_m": 0.021343208017661344
+      "upper_fraction": 1.0,
+      "resolution_floor_m": 0.02423843796478117
     },
     {
       "temperature_scale": 0.75,
-      "beta": 0.00798683097935369,
-      "bootstrap_current_a": -9933.967469073294,
-      "iota_edge": 0.9750508295770928,
-      "iota_axis": 0.8798947597411939,
-      "lines": 58,
-      "median_arc_m": 0.9222036700465035,
-      "mean_arc_m": 0.9173865569229778,
-      "inner_arc_m": 0.8616851886983385,
-      "outer_arc_m": 0.9563712608106106,
-      "spread_arc_m": 0.03618596046001974,
+      "beta": 0.007986259854738564,
+      "bootstrap_current_a": -9936.200781016629,
+      "iota_edge": 0.9754590470098108,
+      "iota_axis": 0.8791474343142014,
+      "lines": 66,
+      "median_arc_m": 0.9336423532977949,
+      "mean_arc_m": 0.9303055117759472,
+      "inner_arc_m": 0.9024812310266452,
+      "outer_arc_m": 0.9516552099014575,
+      "spread_arc_m": 0.02083937137967411,
       "target_length_m": 1.0246543472148775,
-      "median_connection": 160.14355421675947,
+      "median_connection": 123.90615387584036,
       "per_module": [
         0,
         0,
-        58,
+        66,
         0,
         0
       ],
       "per_element": {
         "divertor horizontal target, upper": 0,
-        "divertor vertical target, upper": 58
+        "divertor vertical target, upper": 66
       },
       "upper_fraction": 1.0,
-      "resolution_floor_m": 0.021679877028981116
+      "resolution_floor_m": 0.021671214787894313
     },
     {
       "temperature_scale": 1.0,
-      "beta": 0.010486621609608398,
-      "bootstrap_current_a": -12863.720802881717,
-      "iota_edge": 0.9808411665707206,
-      "iota_axis": 0.8875213143385601,
-      "lines": 33,
-      "median_arc_m": 0.9423756090699218,
-      "mean_arc_m": 0.9396486057184685,
-      "inner_arc_m": 0.9079092189188671,
-      "outer_arc_m": 0.9666409313253946,
-      "spread_arc_m": 0.022551120978380326,
+      "beta": 0.010485482984371752,
+      "bootstrap_current_a": -12867.127636921134,
+      "iota_edge": 0.9814378544179418,
+      "iota_axis": 0.8866902917580355,
+      "lines": 10,
+      "median_arc_m": 0.9416071881888106,
+      "mean_arc_m": 0.9053153629414696,
+      "inner_arc_m": 0.8366484888089002,
+      "outer_arc_m": 0.958340270548651,
+      "spread_arc_m": 0.05964712760169012,
       "target_length_m": 1.0246543472148775,
-      "median_connection": 160.16002944387395,
+      "median_connection": 342.5615694394142,
       "per_module": [
         0,
         0,
-        33,
-        0,
-        0
+        7,
+        1,
+        2
       ],
       "per_element": {
         "divertor horizontal target, upper": 0,
-        "divertor vertical target, upper": 33
+        "divertor vertical target, upper": 10
       },
       "upper_fraction": 1.0,
-      "resolution_floor_m": 0.021753079052471303
+      "resolution_floor_m": 0.02225955335463988
     }
   ]
 }

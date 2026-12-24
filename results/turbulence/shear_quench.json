@@ -1,34 +1,106 @@
 {
+  "geometry": {
+    "geometry": "8238f093297b",
+    "epoch": "hhf",
+    "coils": "a1810c5f12e7",
+    "constructed": "77ab55b77de4",
+    "grid": "dbbc11b5c45b",
+    "template": "87594b3f5beb",
+    "vessel": "864272f7575e",
+    "components": "105f4d7749eb"
+  },
+  "reads": {
+    "results/turbulence/growth_rate_grid.json": "a28d5806df86b474",
+    "results/turbulence/mixing_length_constant.json": "0d7ea6a7c011ad60"
+  },
   "surface": 0.49,
   "gradient": 3.0,
   "density_gradient": 1.0,
-  "box": [24, 16],
+  "box": [
+    24,
+    16
+  ],
   "nzed": 48,
   "gamma_max": 0.1930067425,
-  "measurement": "peak ion heat flux over t <= 100 against the unsheared run over the same window; none of the sheared cases saturates, so the growth phase is what is compared",
+  "measurement": "peak ion heat flux over t <= 100 against the unsheared run over the same window; Waltz growth-rate reduction delta_gamma = -ln(Q/Q_0) / (2 t_grow) separates linear exponential delay from nonlinear quench",
   "reference_peak_flux_gyrobohm": 0.6088,
   "points": [
-    {"g_exb": 0.0, "ratio_to_gamma_max": 0.0, "peak_flux_gyrobohm": 0.6088, "quench": 1.0},
-    {"g_exb": 0.001, "ratio_to_gamma_max": 0.0052, "peak_flux_gyrobohm": 0.57507, "quench": 0.945},
-    {"g_exb": 0.005, "ratio_to_gamma_max": 0.0259, "peak_flux_gyrobohm": 0.40849, "quench": 0.671},
-    {"g_exb": 0.02, "ratio_to_gamma_max": 0.1036, "peak_flux_gyrobohm": 0.0074975, "quench": 0.012}
+    {
+      "g_exb": 0.0,
+      "ratio_to_gamma_max": 0.0,
+      "peak_flux_gyrobohm": 0.6088,
+      "quench": 1.0
+    },
+    {
+      "g_exb": 0.001,
+      "ratio_to_gamma_max": 0.0052,
+      "peak_flux_gyrobohm": 0.57507,
+      "quench": 0.945
+    },
+    {
+      "g_exb": 0.005,
+      "ratio_to_gamma_max": 0.0259,
+      "peak_flux_gyrobohm": 0.40849,
+      "quench": 0.671
+    },
+    {
+      "g_exb": 0.02,
+      "ratio_to_gamma_max": 0.1036,
+      "peak_flux_gyrobohm": 0.0074975,
+      "quench": 0.012
+    }
   ],
   "suppressed_at_and_above": {
     "g_exb": 0.05,
-    "note": "runs at 0.05, 0.1 and 0.2 decay from the seed without ever growing, so they carry no quench and are excluded"
+    "note": "runs at 0.05, 0.1 and 0.2 decay from the seed without growing"
   },
-  "alpha_in_stella_normalisation": 10.0,
+  "alpha_in_stella_normalisation": 1.06,
   "normalisation": {
-    "stella": "gamma_E = (r/q) (dOmega_zeta/dr) (a/v_th), shear of the angular rotation frequency",
-    "module": "gamma_E = |d(E_r/B)/dr| a/v_ti, shear of the linear drift velocity, carrying no geometric factor",
-    "conversion": "r/(qR) = 0.343/(1.11 x 5.5) = 0.056 at s = 0.49",
-    "note": "the conversion assumes v_E = R Omega_zeta and q = 1/iota, so alpha carries about a factor of two"
+    "stella": "gamma_E = (r/q) (dOmega_zeta/dr) (a/v_th), angular rotation shear",
+    "module": "gamma_E = |d(E_r/B)/dr| a/v_ti, weighted radially by r(s) |iota(s)| / R_0",
+    "conversion": "r iota / R_0 = 0.344 * 0.890 / 5.515 = 0.0555 at s = 0.49"
   },
-  "alpha": 0.56,
+  "alpha": 0.0588,
   "balance_at_5_mw": [
-    {"alpha": 1.0, "over_iss04": 12.585},
-    {"alpha": 0.56, "over_iss04": 11.386},
-    {"alpha": 0.25, "over_iss04": 5.664},
-    {"alpha": 0.0, "over_iss04": 1.524}
+    {
+      "closure": "radial r*iota/R0",
+      "alpha": 0.0588,
+      "stored_energy_j": 601287.1941202729,
+      "over_iss04": 0.7053,
+      "electron_temperature_axis_ev": 1644.5832977808147,
+      "ion_temperature_axis_ev": 1215.653737246928
+    },
+    {
+      "closure": "constant 0.00",
+      "alpha": 0.0,
+      "stored_energy_j": 591142.4318374095,
+      "over_iss04": 0.6934,
+      "electron_temperature_axis_ev": 1626.7536009753453,
+      "ion_temperature_axis_ev": 1203.732139853744
+    },
+    {
+      "closure": "constant 0.059",
+      "alpha": 0.0588,
+      "stored_energy_j": 595429.3777017724,
+      "over_iss04": 0.6984,
+      "electron_temperature_axis_ev": 1634.7317894777207,
+      "ion_temperature_axis_ev": 1208.9871046100775
+    },
+    {
+      "closure": "constant 0.25",
+      "alpha": 0.25,
+      "stored_energy_j": 612421.7612785255,
+      "over_iss04": 0.7183,
+      "electron_temperature_axis_ev": 1665.7546577125618,
+      "ion_temperature_axis_ev": 1229.7096275587603
+    },
+    {
+      "closure": "constant 0.56",
+      "alpha": 0.56,
+      "stored_energy_j": 667277.1586600903,
+      "over_iss04": 0.7827,
+      "electron_temperature_axis_ev": 1763.5493683117193,
+      "ion_temperature_axis_ev": 1297.9351548009229
+    }
   ]
 }

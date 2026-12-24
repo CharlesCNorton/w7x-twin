@@ -76,26 +76,23 @@ def components() -> list[walls.Component]:
 
 @functools.lru_cache(maxsize=None)
 def drift_kinetic_coefficients():
-    """The per-surface drift-kinetic tables if the radial scan exists, else the one
-    solved surface."""
-    profile = neoclassical.discover_monoenergetic_profile(
-        Path(neoclassical.RADIAL_SCANS[0])
-    )
-    if profile is not None:
-        return profile
-    return neoclassical.load_monoenergetic(
-        Path("cache/monkes_er.dat"), neoclassical.SINGLE_SURFACE
-    )
+    """The per-surface drift-kinetic tables from the tracked record or cache."""
+    try:
+        return neoclassical.load_radial_profile(verbose=False)
+    except FileNotFoundError:
+        single = Path("cache/monkes_er.dat")
+        if single.is_file():
+            return neoclassical.load_monoenergetic(single, neoclassical.SINGLE_SURFACE)
+        raise
 
 
 @functools.lru_cache(maxsize=None)
 def radial_coefficients():
-    """The radial drift-kinetic scan, from the first directory carrying one."""
-    for directory in neoclassical.RADIAL_SCANS:
-        profile = neoclassical.discover_monoenergetic_profile(Path(directory))
-        if profile is not None:
-            return profile
-    raise SystemExit("no drift-kinetic scan found")
+    """The radial drift-kinetic scan, from the tracked record or first cache directory."""
+    try:
+        return neoclassical.load_radial_profile(verbose=False)
+    except FileNotFoundError as exc:
+        raise SystemExit("no drift-kinetic scan found") from exc
 
 
 @functools.lru_cache(maxsize=None)
@@ -146,7 +143,17 @@ def write_record(
     if reads is not None:
         body["reads"] = {str(source): file_digest(source) for source in reads}
     body.update(payload)
-    path.write_text(json.dumps(body, indent=2, default=_encode))
+    text = json.dumps(body, indent=2, default=_encode)
+    for attempt in range(4):
+        try:
+            path.write_text(text, encoding="utf-8", newline="\n")
+            break
+        except OSError:
+            if attempt == 3:
+                raise
+            import time
+
+            time.sleep(0.1)
     print(f"\nwrote {path}{note}")
     return path
 

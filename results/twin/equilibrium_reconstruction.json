@@ -1,0 +1,108 @@
+{
+  "geometry": {
+    "geometry": "8238f093297b",
+    "epoch": "hhf",
+    "coils": "a1810c5f12e7",
+    "constructed": "77ab55b77de4",
+    "grid": "dbbc11b5c45b",
+    "template": "87594b3f5beb",
+    "vessel": "864272f7575e",
+    "components": "105f4d7749eb"
+  },
+  "minerva_20171108_040": {
+    "discharge": "20171108.040",
+    "reference": "T. Andreeva et al., Fusion Eng. Des. 146 (2019) 299, figure 5 (Minerva Bayesian reconstruction at t = 9 s)",
+    "channels_inverted": 89,
+    "degrees_of_freedom": 84,
+    "chi2_reduced": 0.13599065306446637,
+    "posterior_mean": {
+      "te0_ev": 2002.571112008018,
+      "temperature_exponent": 1.6259782441458073,
+      "ti_over_te": 0.7257155985367423,
+      "ne0_m3": 4.330609168921067e+19,
+      "peak_pressure_pa": 23171.514173920514,
+      "net_current_a": -6783.843919968678,
+      "beta_total": 0.004012456034321625,
+      "iota_edge": 0.9691389082871369,
+      "axis_shift_in_boundary_m": 0.006946546550414011,
+      "thomson_shafranov_peak_r_m": 5.877073170731707
+    },
+    "posterior_std": {
+      "te0_ev": 51.670459618959036,
+      "temperature_exponent": 0.06898549630968233,
+      "ti_over_te": 0.07121244564809,
+      "ne0_m3": 6.266619245704462e+17,
+      "net_current_a": 470.34587007923335
+    },
+    "observables_fit": {
+      "thomson_42ch_te_rmse_ev": 21.017172682793674,
+      "thomson_42ch_ne_rmse_m3": 9.47336081379888e+17,
+      "xics_ti_ev": {
+        "measured": 1350.0,
+        "reconstructed": 1243.4979790431876
+      },
+      "interferometer_m2": {
+        "measured": 3.8e+19,
+        "reconstructed": 3.819599231056914e+19
+      },
+      "stored_energy_j": {
+        "measured": 346000.0,
+        "reconstructed": 366774.8114140647
+      },
+      "saddle_flux_mwb": {
+        "measured": -0.5025267630693336,
+        "reconstructed": -0.49648360940150876
+      },
+      "rogowski_current_a": {
+        "measured": -6800.0,
+        "reconstructed": -6783.843919968678
+      },
+      "axis_shift_m": {
+        "measured": 0.01,
+        "reconstructed": 0.006946546550414011
+      }
+    },
+    "history": [
+      {
+        "iteration": 1,
+        "te0_ev": 1850.0,
+        "alpha_t": 1.25,
+        "ti_over_te": 0.5,
+        "ne0_m3": 3e+19,
+        "net_current_a": -4500.0,
+        "chi2_total": 545.6919838708359,
+        "chi2_reduced": 6.496333141319475
+      },
+      {
+        "iteration": 2,
+        "te0_ev": 1965.8587962754448,
+        "alpha_t": 1.5282231872068655,
+        "ti_over_te": 0.7244008872673954,
+        "ne0_m3": 4.1435524361561825e+19,
+        "net_current_a": -6443.128247085521,
+        "chi2_total": 24.637819310588185,
+        "chi2_reduced": 0.29330737274509744
+      },
+      {
+        "iteration": 3,
+        "te0_ev": 1995.604756539307,
+        "alpha_t": 1.6115680358665592,
+        "ti_over_te": 0.7261805532119833,
+        "ne0_m3": 4.30595751532059e+19,
+        "net_current_a": -6738.3725041522985,
+        "chi2_total": 12.84394512835641,
+        "chi2_reduced": 0.15290410867090964
+      }
+    ]
+  },
+  "koeberl_maxent_2023": {
+    "reference": "Koeberl et al., MaxEnt 2023 (Zenodo 8095035)",
+    "reconstructed_peak_pressure_pa": 45318.69511999233,
+    "true_peak_pressure_pa": 45315.58781837448,
+    "beta_reconstructed": 0.007122390013831158,
+    "beta_reference": 0.007122390087697917,
+    "axis_r_reconstructed_m": 5.963606705319253,
+    "axis_r_reference_m": 5.963322324978424,
+    "stored_energy_reference_j": 895210.0251979522
+  }
+}

@@ -1,15 +1,15 @@
 {
   "geometry": {
-    "geometry": "c6a51d4a7d32",
+    "geometry": "8238f093297b",
     "epoch": "hhf",
     "coils": "a1810c5f12e7",
     "constructed": "77ab55b77de4",
     "grid": "dbbc11b5c45b",
-    "template": "38dd0e23ff00",
+    "template": "87594b3f5beb",
     "vessel": "864272f7575e",
-    "components": "e234e9cda35f"
+    "components": "105f4d7749eb"
   },
-  "minor_radius_m": 0.49073620087963005,
+  "minor_radius_m": 0.4907361913444123,
   "throughput_per_s": 1e+22,
   "prescribed_peaking": 1.0545859256792445,
   "published_band": [
@@ -19,83 +19,83 @@
   "sources": [
     {
       "source_centre_s": 0.95,
-      "peaking": 3.9070804239476633,
-      "axis_density_m3": 2.5413601084204327e+21,
+      "peaking": 3.907080323815399,
+      "axis_density_m3": 2.541359936251225e+21,
       "inside_published": false
     },
     {
       "source_centre_s": 0.8,
-      "peaking": 4.1997727468414565,
-      "axis_density_m3": 4.404360928234779e+21,
+      "peaking": 4.1997726404981846,
+      "axis_density_m3": 4.404360632765347e+21,
       "inside_published": false
     },
     {
       "source_centre_s": 0.6,
-      "peaking": 5.6313817824990435,
-      "axis_density_m3": 9.137785814207497e+21,
+      "peaking": 5.631381647120565,
+      "axis_density_m3": 9.137785216793754e+21,
       "inside_published": false
     },
     {
       "source_centre_s": 0.4,
-      "peaking": 9.757475812373084,
-      "axis_density_m3": 1.7910064148756203e+22,
+      "peaking": 9.757475607934113,
+      "axis_density_m3": 1.791006303587213e+22,
       "inside_published": false
     },
     {
       "source_centre_s": 0.2,
-      "peaking": 18.530394917428104,
-      "axis_density_m3": 3.439651397613103e+22,
+      "peaking": 18.53039461785787,
+      "axis_density_m3": 3.4396512003994405e+22,
       "inside_published": false
     },
     {
       "source_centre_s": 0.05,
-      "peaking": 27.05340627227998,
-      "axis_density_m3": 5.0208350015157545e+22,
+      "peaking": 27.05340591598546,
+      "axis_density_m3": 5.020834728691084e+22,
       "inside_published": false
     }
   ],
-  "calibrated_pinch_m_s": -0.2476881188635549,
+  "calibrated_pinch_m_s": -0.24768812367958876,
   "sources_at_calibrated_pinch": [
     {
       "source_centre_s": 0.95,
-      "peaking": 2.0000000000000004,
+      "peaking": 2.0,
       "inside_published": true
     },
     {
       "source_centre_s": 0.8,
-      "peaking": 2.1688766417946295,
+      "peaking": 2.1688766417640917,
       "inside_published": true
     },
     {
       "source_centre_s": 0.6,
-      "peaking": 3.0153479980847013,
+      "peaking": 3.0153479979543287,
       "inside_published": false
     },
     {
       "source_centre_s": 0.4,
-      "peaking": 5.7076051935802,
+      "peaking": 5.707605193137159,
       "inside_published": false
     },
     {
       "source_centre_s": 0.2,
-      "peaking": 12.413050273981284,
+      "peaking": 12.413050272714218,
       "inside_published": false
     },
     {
       "source_centre_s": 0.05,
-      "peaking": 19.661106744968087,
+      "peaking": 19.66110674279386,
       "inside_published": false
     }
   ],
   "gas_fuelled": {
-    "ionisation_centroid_s": 0.9629035688709332,
-    "peaking": 1.952271365403871,
+    "ionisation_centroid_s": 0.9629035683990765,
+    "peaking": 1.9522713654213955,
     "inside_published": true
   },
   "pellet_evolution": {
     "source_centre_s": 0.3,
     "initial_peaking": 1.0546030417781067,
-    "final_peaking": 2.008267526588185,
+    "final_peaking": 2.008267601804036,
     "time_to_published_s": 0.193,
     "times_s": [
       0.0,
@@ -112,16 +112,16 @@
     ],
     "peaking": [
       1.0546030417781067,
-      1.1577584645926304,
-      1.0831576585788898,
-      1.0857614750568836,
-      1.1466661982360435,
-      1.247756740313845,
-      1.3785922804211492,
-      1.5319946060122038,
-      1.702316621177428,
-      1.8848909521049702,
-      2.008267526588185
+      1.157758465853573,
+      1.0831576623183434,
+      1.085761485098915,
+      1.1466662163591368,
+      1.2477567677686685,
+      1.3785923180333286,
+      1.531994654164254,
+      1.7023166798541103,
+      1.8848910209780882,
+      2.008267601804036
     ]
   }
 }

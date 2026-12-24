@@ -1,0 +1,53 @@
+{
+  "geometry": {
+    "geometry": "8238f093297b",
+    "epoch": "hhf",
+    "coils": "a1810c5f12e7",
+    "constructed": "77ab55b77de4",
+    "grid": "dbbc11b5c45b",
+    "template": "87594b3f5beb",
+    "vessel": "864272f7575e",
+    "components": "105f4d7749eb"
+  },
+  "coil_set": {
+    "source": "as_built_calibrated",
+    "output_path": "data/coils.w7x_asbuilt",
+    "circuits": [
+      "npc1",
+      "npc2",
+      "npc3",
+      "npc4",
+      "npc5",
+      "pca",
+      "pcb",
+      "trim_a1",
+      "trim_a2",
+      "trim_a3",
+      "trim_a4",
+      "trim_b1",
+      "cc1u",
+      "cc2u",
+      "cc3u",
+      "cc4u",
+      "cc5u",
+      "cc1l",
+      "cc2l",
+      "cc3l",
+      "cc4l",
+      "cc5l"
+    ],
+    "main_coils": 70,
+    "auxiliary_filaments": 344,
+    "shift_11_mm": 3.8,
+    "shift_22_mm": 5.6
+  },
+  "coilsdb_endpoint": "http://esb.ipp-hgw.mpg.de:8280/services/CoilsDBRest",
+  "intrinsic_b11": 5.1713043779809474e-05,
+  "intrinsic_b22": 5.183297929484931e-05,
+  "compensated_b11": 1.3757959128666785e-05,
+  "compensated_b22": 3.240152856665179e-05,
+  "b11_suppression_ratio": 3.7587728889278016,
+  "b22_suppression_ratio": 1.5997078405799874,
+  "published_b11": 5e-05,
+  "within_published_accuracy": true
+}

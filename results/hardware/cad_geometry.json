@@ -1,72 +1,15 @@
 {
   "geometry": {
-    "geometry": "c6a51d4a7d32",
+    "geometry": "8238f093297b",
     "epoch": "hhf",
     "coils": "a1810c5f12e7",
     "constructed": "77ab55b77de4",
     "grid": "dbbc11b5c45b",
-    "template": "38dd0e23ff00",
+    "template": "87594b3f5beb",
     "vessel": "864272f7575e",
-    "components": "e234e9cda35f"
+    "components": "105f4d7749eb"
   },
-  "files": {
-    "01-W7-X-plasma/01-W7-X plasma--CATPRT-088633-r001.stp": {
-      "sha256": "ea7acbf35fd093909c820836a2bfd9c89372dcf0a11f0644e01506eef2c36190",
-      "bytes": 490798
-    },
-    "02-W7-X-divertor/02-W7-X divertor--CATPRT-088631-r001.stp": {
-      "sha256": "68208877dd2eada6878780b8a3077d9e6dc6b4c6ab1c3bde5528db8182d236d3",
-      "bytes": 626544005
-    },
-    "03-W7-X-baffle-and-divertor-closure/03-W7-X baffle and divertor closure--CATPRT-088632-r001.stp": {
-      "sha256": "135d0631e9ec06bf5f6cd79bdb5082e0d845132d80fe17eac6279ccad0f81e35",
-      "bytes": 256100128
-    },
-    "04-W7-X-heat-shield/04-W7-X heat shield--CATPRT-088630-r001.stp": {
-      "sha256": "8fdb46b5bb70da36b21af6a1b085134ae7e02459a28767eb3c57838fbff2f758",
-      "bytes": 296347121
-    },
-    "05-W7-X-plasma-vessel/05-W7-X plasma vessel--CATPRT-088629-r001.stp": {
-      "sha256": "d4a8ffa8708c6e19af42b88a14f95e5720eb7c739fe3082e163b8c9ad36cb467",
-      "bytes": 48831161
-    },
-    "06-w7-x_non-planar_coils/06-W7-X non-planar coils--CATPRT-088628-r001.stp": {
-      "sha256": "437876bc27a4f3910bfccb4f507c045bcaf41ce6884375e03dda8b9b9c753109",
-      "bytes": 110728288
-    },
-    "07-w7-x_planar_coils/07-W7-X planar coils--CATPRT-088627-r001.stp": {
-      "sha256": "0938178e602b160ecbc0e5448b6f179b8a01e06f82c1eb12e812c28715799b96",
-      "bytes": 3756669
-    },
-    "08-w7-x_central_support_structure/08-W7-X central support structure--CATPRT-088626-r001.stp": {
-      "sha256": "a88380dec30e0c8b98c57e1d13681d3444ab95fa9631d51d8056ff2cd51ddb6c",
-      "bytes": 39475311
-    },
-    "09-w7-x_super-conducting_bus/09-W7-X super-conducting bus--CATPRT-088624-r001.stp": {
-      "sha256": "f827bd243d397f1306aa6e3b35aeca08f29a87e75bd3a7ef73686d1fa98fa26f",
-      "bytes": 26419039
-    },
-    "10-W7-X-cryogenic-pipes/10-W7-X cryogenic pipes--CATPRT-088625-r001.stp": {
-      "sha256": "d3d879d3d4841c84af941c8f781cfe4679e315931055d7ff3559e5ebd155878c",
-      "bytes": 276086621
-    },
-    "11-w7-x_ports/11-W7-X ports--CATPRT-088623-r001.stp": {
-      "sha256": "68c53353aac8cfb3394de30254873759ac32fa3ab32334790fbe1657a402f3a7",
-      "bytes": 54488276
-    },
-    "12-w7-x_outer_vessel/12-W7-X outer vessel--CATPRT-088621-r001.stp": {
-      "sha256": "905a952df490aabbb9e49080abaa256a34283584d361d73d11d326c3702a6052",
-      "bytes": 6634219
-    },
-    "13-w7-x_outer_vessel_domes/13-W7-X outer vessel domes--CATPRT-088622-r001.stp": {
-      "sha256": "7f831ddefc9f326b5ced0ce969fd9b4a172c5bb9e3b494e92746e9fe084b31e7",
-      "bytes": 128673656
-    },
-    "cs-transfer/WP_model.stp": {
-      "sha256": "0537a50c03768296e5420f09b5be378caecec512a1b1d0486a3382d852810257",
-      "bytes": 17688738
-    }
-  },
+  "files": {},
   "winding_packs": {
     "solids": 1385,
     "ribs": 2717,

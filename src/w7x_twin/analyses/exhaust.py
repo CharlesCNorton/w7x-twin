@@ -1184,3 +1184,159 @@ def run_recycling() -> int:
         reads=(EXHAUST_OUT,),
     )
     return 0
+
+
+# -- sol3d -------------------------------------------------------------------------
+
+# Three-dimensional multi-tube field-aligned island-divertor plasma, neutral, and
+# carbon thermal-force transport across attached and detached upstream densities.
+#
+#     python -m w7x_twin sol3d [heating MW] [carbon fraction]
+
+SOL3D_OUT = Path("results/exhaust/sol_3d.json")
+SOL3D_DENSITIES: tuple[float, ...] = (1.0e19, 2.0e19, 3.5e19, 5.5e19, 8.0e19)
+
+
+def run_sol3d() -> int:
+    power = 1e6 * arg(1, float, 5.0)
+    carbon = arg(2, float, 0.017)
+
+    twin = _common.twin()
+    vessel = _common.vessel()
+    elements = _common.components()
+    frame = walls.target_arc_frame(elements)
+    print(f"{twin.geometry}")
+    print(
+        f"3D island-divertor SOL bundle: {power / 1e6:.1f} MW heating, "
+        f"edge carbon fraction {carbon:.4f}"
+    )
+
+    profiles = dataclasses.replace(kinetics.HIGH_PERFORMANCE, carbon_fraction=carbon)
+    equilibrium = twin.solve_profiles("standard", profiles)
+    balance = transport.solve(
+        equilibrium,
+        profiles,
+        heating=transport.Heating(power_w=power),
+        model=transport.TransportModel(renormalisation=RENORMALISATION),
+    )
+    crossing = max(power - float(balance.radiated_power_w), 1.0e5)
+
+    vacuum = VacuumField(twin.response, twin.state("standard").currents)
+    vacuum_eq = twin.solve(twin.state("standard"), SCAN)
+    strikes, separatrix = fanned_strikes(
+        vacuum, vacuum_eq.wout, EXHAUST_LINES, vessel, elements
+    )
+    wanted = [index for index, el in enumerate(elements) if el.name in frame]
+    mask = strikes.struck & np.isin(strikes.component, wanted)
+    sine_by_line = np.full(strikes.start_r.shape, np.nan)
+    for index in wanted:
+        on_el = mask & (strikes.component == index)
+        if not on_el.any():
+            continue
+        r_here = strikes.r[on_el]
+        z_here = strikes.z[on_el]
+        phi_here = strikes.phi[on_el]
+        sine_by_line[on_el] = edge.surface_incidence_sine(
+            vacuum, r_here, phi_here, z_here,
+            walls.surface_frame(elements[index], r_here, z_here, phi_here),
+        )
+
+    layout = _common.Table(
+        ("n_sep [m^-3]", "12.2e"), ("q_peak [MW/m2]", "14.2f"),
+        ("width [mm]", "10.1f"), ("P_rad,SOL [MW]", "14.2f"),
+        ("rad front s_||", "14.3f"), ("T_t,peak [eV]", "13.2f"),
+        ("p_0 [Pa]", "9.3f"), ("detached", ">9s"),
+    )
+    print()
+    layout.begin()
+
+    scan_rows = []
+    reference_sol = None
+    for n_sep in SOL3D_DENSITIES:
+        sol = edge.solve_3d_sol(
+            strikes,
+            elements,
+            frame,
+            separatrix,
+            n_sep,
+            crossing,
+            sine_by_line,
+            carbon_edge_fraction=carbon,
+        )
+        if reference_sol is None or abs(n_sep - 2.0e19) < 1e18:
+            reference_sol = sol
+        peak_idx = np.unravel_index(
+            int(np.argmax(sol.target_heat_flux_w_m2)), sol.target_heat_flux_w_m2.shape
+        )
+        t_at_peak = float(sol.target_temperature_ev[peak_idx])
+        p0_max = float(np.max(sol.target_neutral_pressure_pa))
+        scan_rows.append(
+            {
+                "upstream_density_m3": float(n_sep),
+                "peak_target_heat_flux_w_m2": sol.peak_target_heat_flux_w_m2,
+                "integral_strike_width_m": sol.integral_strike_width_m,
+                "sol_radiated_power_w": sol.total_sol_radiated_w,
+                "sol_ionisation_loss_w": sol.total_ionisation_loss_w,
+                "radiation_centroid_parallel_fraction": sol.radiation_centroid_parallel_fraction,
+                "target_temperature_at_peak_ev": t_at_peak,
+                "peak_neutral_pressure_pa": p0_max,
+                "detached_tube_fraction": sol.detached_tube_fraction,
+                "converged": sol.converged,
+                "iterations": sol.iterations,
+            }
+        )
+        layout.row(
+            n_sep,
+            sol.peak_target_heat_flux_w_m2 / 1e6,
+            1e3 * sol.integral_strike_width_m,
+            sol.total_sol_radiated_w / 1e6,
+            sol.radiation_centroid_parallel_fraction,
+            t_at_peak,
+            p0_max,
+            f"{100.0 * sol.detached_tube_fraction:8.0f}%",
+        )
+
+    attached = scan_rows[0]
+    detached = scan_rows[-1]
+    print()
+    print(
+        f"ramping n_sep from {attached['upstream_density_m3']:.1e} to "
+        f"{detached['upstream_density_m3']:.1e} m^-3 drops the 3D peak target load from "
+        f"{attached['peak_target_heat_flux_w_m2'] / 1e6:.2f} to "
+        f"{detached['peak_target_heat_flux_w_m2'] / 1e6:.2f} MW/m2 and lifts the "
+        f"carbon radiation front upstream from s_|| = "
+        f"{attached['radiation_centroid_parallel_fraction']:.3f} to "
+        f"{detached['radiation_centroid_parallel_fraction']:.3f}"
+    )
+
+    write_record(
+        SOL3D_OUT,
+        {
+            "heating_power_w": power,
+            "core_radiated_power_w": float(balance.radiated_power_w),
+            "power_crossing_separatrix_w": crossing,
+            "carbon_edge_fraction": carbon,
+            "d_perp_m2_s": 0.20,
+            "chi_perp_m2_s": 0.60,
+            "grid_dimensions": {
+                "radial_tubes": int(len(reference_sol.radial_offsets_m)),
+                "poloidal_tubes": int(len(reference_sol.poloidal_bins)),
+                "parallel_cells": int(len(reference_sol.parallel_fraction)),
+            },
+            "density_ramp": scan_rows,
+            "reference_2e19": {
+                "radial_offsets_m": reference_sol.radial_offsets_m.tolist(),
+                "parallel_fraction": reference_sol.parallel_fraction.tolist(),
+                "target_heat_flux_w_m2": reference_sol.target_heat_flux_w_m2.tolist(),
+                "target_temperature_ev": reference_sol.target_temperature_ev.tolist(),
+                "upstream_carbon_fraction_median": float(
+                    np.median(reference_sol.carbon_fraction_3d[:, :, 0])
+                ),
+                "target_carbon_fraction_median": float(
+                    np.median(reference_sol.carbon_fraction_3d[:, :, -1])
+                ),
+            },
+        },
+        geometry=twin.geometry,
+    )
+    return 0

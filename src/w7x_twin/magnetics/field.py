@@ -96,11 +96,21 @@ def build_response_table(
         print(f"[field] done in {time.monotonic() - started:.1f} s")
 
     if cache_path is not None:
-        np.savez_compressed(
-            cache_path, b_r=table.b_r, b_p=table.b_p, b_z=table.b_z
-        )
-        if verbose:
-            print(f"[field] cached {cache_path.name}")
+        import shutil
+
+        try:
+            free_bytes = shutil.disk_usage(cache_path.parent).free
+        except OSError:
+            free_bytes = 0
+        if free_bytes > 2_000_000_000:
+            try:
+                np.savez_compressed(
+                    cache_path, b_r=table.b_r, b_p=table.b_p, b_z=table.b_z
+                )
+                if verbose:
+                    print(f"[field] cached {cache_path.name}")
+            except OSError:
+                cache_path.unlink(missing_ok=True)
     return table
 
 

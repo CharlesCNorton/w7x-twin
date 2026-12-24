@@ -1,13 +1,13 @@
 {
   "geometry": {
-    "geometry": "c6a51d4a7d32",
+    "geometry": "8238f093297b",
     "epoch": "hhf",
     "coils": "a1810c5f12e7",
     "constructed": "77ab55b77de4",
     "grid": "dbbc11b5c45b",
-    "template": "38dd0e23ff00",
+    "template": "87594b3f5beb",
     "vessel": "864272f7575e",
-    "components": "e234e9cda35f"
+    "components": "105f4d7749eb"
   },
   "renormalisation": 1.4,
   "cases": [
@@ -15,56 +15,56 @@
       "power_w": 2000000.0,
       "iterations": 3,
       "converged": true,
-      "seconds": 221.65149610396475,
+      "seconds": 124.57469806499967,
       "coupled": {
-        "stored_energy_j": 840201.5720060144,
-        "current_a": -10387.070552560946,
-        "temperature_axis_ev": 2558.1728770873997,
-        "beta": 0.009258660265579036,
-        "iota_edge": 0.9757345249634563,
-        "shift_mm": 22.14316080260126,
-        "beta_analysed": 0.009258660265579036
+        "stored_energy_j": 840187.952288812,
+        "current_a": -10301.674288440265,
+        "temperature_axis_ev": 2527.236698695335,
+        "beta": 0.009256642320710658,
+        "iota_edge": 0.9760722690996679,
+        "shift_mm": 21.627802294712062,
+        "beta_analysed": 0.009256642320710658
       },
       "sequential": {
-        "stored_energy_j": 828198.323718407,
-        "current_a": -12863.720802881717,
-        "temperature_axis_ev": 2529.64959230668,
-        "beta": 0.010486621609608398,
-        "iota_edge": 0.9808411665707206,
-        "shift_mm": 28.345524648963227,
-        "beta_analysed": 0.010486621609608398
+        "stored_energy_j": 828093.5640207514,
+        "current_a": -12867.127636921134,
+        "temperature_axis_ev": 2499.338211733341,
+        "beta": 0.010485482984371752,
+        "iota_edge": 0.9814378544179418,
+        "shift_mm": 27.82653328367779,
+        "beta_analysed": 0.010485482984371752
       },
       "residual": {
-        "stored_energy": 1.1611205975964796e-05,
-        "current": 0.0012122730134363233
+        "stored_energy": 2.9594856070164894e-06,
+        "current": 0.0011206936864350118
       },
       "history": [
         {
           "iteration": 1,
-          "stored_energy_j": 841025.8541136433,
-          "total_current_a": -12863.720802881717,
-          "electron_temperature_axis_ev": 2554.767739188681,
-          "beta": 0.010486621609608398,
-          "iota_edge": 0.9808411665707206,
-          "bootstrap_mismatch": 0.04435845468491143
+          "stored_energy_j": 840983.8590992554,
+          "total_current_a": -12867.127636921134,
+          "electron_temperature_axis_ev": 2524.1685132675625,
+          "beta": 0.010485482984371752,
+          "iota_edge": 0.9814378544179418,
+          "bootstrap_mismatch": 0.044276098686027894
         },
         {
           "iteration": 2,
-          "stored_energy_j": 840191.8162525005,
-          "total_current_a": -10374.478587241418,
-          "electron_temperature_axis_ev": 2558.1767100805796,
-          "beta": 0.009246734066669092,
-          "iota_edge": 0.9757098033580355,
-          "bootstrap_mismatch": 0.06585108232758372
+          "stored_energy_j": 840185.46576466,
+          "total_current_a": -10290.1292671055,
+          "electron_temperature_axis_ev": 2527.2797838688675,
+          "beta": 0.009245708274396277,
+          "iota_edge": 0.9760491482867426,
+          "bootstrap_mismatch": 0.059910407536777774
         },
         {
           "iteration": 3,
-          "stored_energy_j": 840201.5720060144,
-          "total_current_a": -10387.070552560946,
-          "electron_temperature_axis_ev": 2558.1728770873997,
-          "beta": 0.009258660265579036,
-          "iota_edge": 0.9757345249634563,
-          "bootstrap_mismatch": 0.0658437817280253
+          "stored_energy_j": 840187.952288812,
+          "total_current_a": -10301.674288440265,
+          "electron_temperature_axis_ev": 2527.236698695335,
+          "beta": 0.009256642320710658,
+          "iota_edge": 0.9760722690996679,
+          "bootstrap_mismatch": 0.05989883615002775
         }
       ]
     },
@@ -72,56 +72,56 @@
       "power_w": 5000000.0,
       "iterations": 3,
       "converged": true,
-      "seconds": 43.14538785908371,
+      "seconds": 129.92135765900002,
       "coupled": {
-        "stored_energy_j": 1202787.6315228064,
-        "current_a": -14213.260811603597,
-        "temperature_axis_ev": 3592.412654737537,
-        "beta": 0.013273719173381047,
-        "iota_edge": 0.9830660310476765,
-        "shift_mm": 31.086888603415908,
-        "beta_analysed": 0.013273719173381047
+        "stored_energy_j": 1202866.548717707,
+        "current_a": -14126.05748326436,
+        "temperature_axis_ev": 3557.6023765953805,
+        "beta": 0.013272586356025476,
+        "iota_edge": 0.9835210937782803,
+        "shift_mm": 30.360874319712572,
+        "beta_analysed": 0.013272586356025476
       },
       "sequential": {
-        "stored_energy_j": 1183930.819806994,
-        "current_a": -12863.720802881717,
-        "temperature_axis_ev": 3566.333689293168,
-        "beta": 0.010486621609608398,
-        "iota_edge": 0.9808411665707206,
-        "shift_mm": 28.345524648963227,
-        "beta_analysed": 0.010486621609608398
+        "stored_energy_j": 1183789.7790102523,
+        "current_a": -12867.127636921134,
+        "temperature_axis_ev": 3531.477503726004,
+        "beta": 0.010485482984371752,
+        "iota_edge": 0.9814378544179418,
+        "shift_mm": 27.82653328367779,
+        "beta_analysed": 0.010485482984371752
       },
       "residual": {
-        "stored_energy": 1.2554327933945072e-05,
-        "current": 0.0015718230523280624
+        "stored_energy": 9.545458986664892e-06,
+        "current": 0.0015746165393638683
       },
       "history": [
         {
           "iteration": 1,
-          "stored_energy_j": 1202282.4979623652,
-          "total_current_a": -12863.720802881717,
-          "electron_temperature_axis_ev": 3598.0898953140145,
-          "beta": 0.010486621609608398,
-          "iota_edge": 0.9808411665707206,
-          "bootstrap_mismatch": 0.04435845468491143
+          "stored_energy_j": 1202221.0113964267,
+          "total_current_a": -12867.127636921134,
+          "electron_temperature_axis_ev": 3563.275119572186,
+          "beta": 0.010485482984371752,
+          "iota_edge": 0.9814378544179418,
+          "bootstrap_mismatch": 0.044276098686027894
         },
         {
           "iteration": 2,
-          "stored_energy_j": 1202802.7317131674,
-          "total_current_a": -14235.601542596027,
-          "electron_temperature_axis_ev": 3592.3485702934636,
-          "beta": 0.013302074647230504,
-          "iota_edge": 0.9831085738294221,
-          "bootstrap_mismatch": 0.06417211136724031
+          "stored_energy_j": 1202878.0306310141,
+          "total_current_a": -14148.300607013512,
+          "electron_temperature_axis_ev": 3557.530778663513,
+          "beta": 0.013300547525807982,
+          "iota_edge": 0.9835620788481076,
+          "bootstrap_mismatch": 0.05878807459513736
         },
         {
           "iteration": 3,
-          "stored_energy_j": 1202787.6315228064,
-          "total_current_a": -14213.260811603597,
-          "electron_temperature_axis_ev": 3592.412654737537,
-          "beta": 0.013273719173381047,
-          "iota_edge": 0.9830660310476765,
-          "bootstrap_mismatch": 0.06427096420595528
+          "stored_energy_j": 1202866.548717707,
+          "total_current_a": -14126.05748326436,
+          "electron_temperature_axis_ev": 3557.6023765953805,
+          "beta": 0.013272586356025476,
+          "iota_edge": 0.9835210937782803,
+          "bootstrap_mismatch": 0.05889400514279965
         }
       ]
     },
@@ -129,56 +129,56 @@
       "power_w": 10000000.0,
       "iterations": 3,
       "converged": true,
-      "seconds": 209.93121131975204,
+      "seconds": 127.89674629700039,
       "coupled": {
-        "stored_energy_j": 1577974.105775318,
-        "current_a": -17831.844382861822,
-        "temperature_axis_ev": 4585.113932131598,
-        "beta": 0.017437318807208738,
-        "iota_edge": 0.9896190224571563,
-        "shift_mm": 39.65477204866552,
-        "beta_analysed": 0.017437318807208738
+        "stored_energy_j": 1578057.297716684,
+        "current_a": -17748.811203192865,
+        "temperature_axis_ev": 4548.919411719637,
+        "beta": 0.017436629887189612,
+        "iota_edge": 0.990122518596877,
+        "shift_mm": 38.726163096938215,
+        "beta_analysed": 0.017436629887189612
       },
       "sequential": {
-        "stored_energy_j": 1551423.0635829167,
-        "current_a": -12863.720802881717,
-        "temperature_axis_ev": 4567.396462815981,
-        "beta": 0.010486621609608398,
-        "iota_edge": 0.9808411665707206,
-        "shift_mm": 28.345524648963227,
-        "beta_analysed": 0.010486621609608398
+        "stored_energy_j": 1551234.6857677288,
+        "current_a": -12867.127636921134,
+        "temperature_axis_ev": 4530.7698138116975,
+        "beta": 0.010485482984371752,
+        "iota_edge": 0.9814378544179418,
+        "shift_mm": 27.82653328367779,
+        "beta_analysed": 0.010485482984371752
       },
       "residual": {
-        "stored_energy": 2.736383542331158e-05,
-        "current": 0.0042534654320484705
+        "stored_energy": 3.435537437424656e-05,
+        "current": 0.004200206048159946
       },
       "history": [
         {
           "iteration": 1,
-          "stored_energy_j": 1575468.508815194,
-          "total_current_a": -12863.720802881717,
-          "electron_temperature_axis_ev": 4604.311333214034,
-          "beta": 0.010486621609608398,
-          "iota_edge": 0.9808411665707206,
-          "bootstrap_mismatch": 0.04435845468491143
+          "stored_energy_j": 1575378.5801592725,
+          "total_current_a": -12867.127636921134,
+          "electron_temperature_axis_ev": 4567.661642261352,
+          "beta": 0.010485482984371752,
+          "iota_edge": 0.9814378544179418,
+          "bootstrap_mismatch": 0.044276098686027894
         },
         {
           "iteration": 2,
-          "stored_energy_j": 1578017.2851990508,
-          "total_current_a": -17907.691516533992,
-          "electron_temperature_axis_ev": 4584.796403284272,
-          "beta": 0.017541095860836072,
-          "iota_edge": 0.9897386352281825,
-          "bootstrap_mismatch": 0.06257812376665108
+          "stored_energy_j": 1578111.512465931,
+          "total_current_a": -17823.359867356165,
+          "electron_temperature_axis_ev": 4548.632853619996,
+          "beta": 0.017538843051444958,
+          "iota_edge": 0.9902481522132729,
+          "bootstrap_mismatch": 0.057239620265134475
         },
         {
           "iteration": 3,
-          "stored_energy_j": 1577974.105775318,
-          "total_current_a": -17831.844382861822,
-          "electron_temperature_axis_ev": 4585.113932131598,
-          "beta": 0.017437318807208738,
-          "iota_edge": 0.9896190224571563,
-          "bootstrap_mismatch": 0.06274654686520263
+          "stored_energy_j": 1578057.297716684,
+          "total_current_a": -17748.811203192865,
+          "electron_temperature_axis_ev": 4548.919411719637,
+          "beta": 0.017436629887189612,
+          "iota_edge": 0.990122518596877,
+          "bootstrap_mismatch": 0.057420188518419325
         }
       ]
     }

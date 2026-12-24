@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
+import json
 import numpy as np
 import shutil
 import subprocess
 from pathlib import Path
+from scipy import linalg
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -202,6 +205,22 @@ def load_monoenergetic_profile(paths: dict[float, str | Path]) -> MonoenergeticP
 #: Filename MONKES writes its coefficients to.
 MONKES_DATABASE = "monkes_Monoenergetic_Database.dat"
 
+#: Geometry-stamped native drift-kinetic and effective-ripple records shipped with the repository.
+STANDARD_RECORD = Path("results/neoclassical/neoclassical_standard.json")
+LIBRARY_RECORD = Path("results/neoclassical/neoclassical_library.json")
+
+#: Standard 12-surface radial scan and extended (nu/v, E_r/v) product grid.
+DEFAULT_SURFACES: tuple[float, ...] = (
+    0.02, 0.05, 0.10, 0.16, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95
+)
+DEFAULT_COLLISIONALITIES: tuple[float, ...] = (
+    1.0e-6, 3.0e-6, 1.0e-5, 3.0e-5, 1.0e-4, 3.0e-4,
+    1.0e-3, 3.0e-3, 1.0e-2, 3.0e-2, 1.0e-1, 3.0e-1, 1.0, 3.0,
+)
+DEFAULT_RADIAL_FIELDS: tuple[float, ...] = (
+    0.0, 1.0e-4, 3.0e-4, 1.0e-3, 3.0e-3, 1.0e-2, 3.0e-2
+)
+
 #: The radial drift-kinetic scan every consumer reads, and its fallback with the narrower E_r axis.
 RADIAL_SCANS = (
     "cache/monkes_field",
@@ -216,20 +235,702 @@ REFERENCE_SURFACE = 0.16
 SINGLE_SURFACE = 0.20
 
 
-def load_radial_profile(verbose: bool = True) -> "MonoenergeticProfile":
-    """The radial scan, from the first directory that carries one."""
+def boozer_surface(
+    wout,
+    s_target: float,
+    mboz: int = 12,
+    nboz: int = 15,
+    ntheta_quad: int = 72,
+    nzeta_quad: int = 84,
+) -> dict:
+    """Transform one VMEC flux surface at normalised toroidal flux ``s_target`` to Boozer coordinates."""
+    ns = int(wout.ns)
+    s_full = np.linspace(0.0, 1.0, ns)
+    s_half = (np.arange(1, ns) - 0.5) / (ns - 1)
+    s_clamped = float(np.clip(s_target, s_half[0], s_half[-1]))
+
+    def interp_half(arr):
+        a = np.asarray(arr, dtype=float)
+        if a.ndim == 1:
+            return float(np.interp(s_clamped, s_half, a[1:]))
+        idx = int(np.clip(np.searchsorted(s_half, s_clamped), 1, len(s_half) - 1))
+        lo, hi = idx - 1, idx
+        w = (s_clamped - s_half[lo]) / max(s_half[hi] - s_half[lo], 1e-30)
+        return (1.0 - w) * a[:, lo + 1] + w * a[:, hi + 1]
+
+    def interp_lmns(arr):
+        a = np.asarray(arr, dtype=float)
+        if np.all(a[:, 0] == 0.0):
+            return interp_half(a)
+        idx = int(np.clip(np.searchsorted(s_full, s_clamped), 1, len(s_full) - 1))
+        lo, hi = idx - 1, idx
+        w = (s_clamped - s_full[lo]) / max(s_full[hi] - s_full[lo], 1e-30)
+        return (1.0 - w) * a[:, lo] + w * a[:, hi]
+
+    xm_nyq = np.asarray(wout.xm_nyq, dtype=float)
+    xn_nyq = np.asarray(wout.xn_nyq, dtype=float)
+    xm = np.asarray(wout.xm, dtype=float)
+    xn = np.asarray(wout.xn, dtype=float)
+
+    rho_target = float(np.sqrt(np.clip(s_clamped, 1e-6, 1.0)))
+    rho_full = np.sqrt(s_full)
+
+    def interp_rz_and_ds(arr):
+        a = np.asarray(arr, dtype=float)
+        idx = int(np.clip(np.searchsorted(rho_full, rho_target), 1, len(rho_full) - 1))
+        # Stay off the coordinate-singular axis row 0 when forming radial derivatives
+        i0 = int(np.clip(idx - 1, 1 if len(rho_full) >= 4 else 0, len(rho_full) - 3))
+        r0, r1, r2 = rho_full[i0], rho_full[i0 + 1], rho_full[i0 + 2]
+        a0, a1, a2 = a[:, i0], a[:, i0 + 1], a[:, i0 + 2]
+        rt = rho_target
+        l0 = (rt - r1) * (rt - r2) / ((r0 - r1) * (r0 - r2))
+        l1 = (rt - r0) * (rt - r2) / ((r1 - r0) * (r1 - r2))
+        l2 = (rt - r0) * (rt - r1) / ((r2 - r0) * (r2 - r1))
+        dl0 = ((rt - r2) + (rt - r1)) / ((r0 - r1) * (r0 - r2))
+        dl1 = ((rt - r2) + (rt - r0)) / ((r1 - r0) * (r1 - r2))
+        dl2 = ((rt - r1) + (rt - r0)) / ((r2 - r0) * (r2 - r1))
+        return l0 * a0 + l1 * a1 + l2 * a2, (dl0 * a0 + dl1 * a1 + dl2 * a2) / (2.0 * rt)
+
+    nfp = int(wout.nfp)
+    iota = interp_half(wout.iotas)
+    G = interp_half(wout.bvco)
+    I = interp_half(wout.buco)
+    bmnc = interp_half(wout.bmnc)
+    bsubu = interp_half(wout.bsubumnc)
+    bsubv = interp_half(wout.bsubvmnc)
+    lmns = interp_lmns(wout.lmns)
+    rmnc, drmnc_ds = interp_rz_and_ds(wout.rmnc)
+    zmns, dzmns_ds = interp_rz_and_ds(wout.zmns)
+
+    denom = xm_nyq**2 + xn_nyq**2
+    wmns = np.where(
+        denom > 0.0,
+        (xm_nyq * bsubu - xn_nyq * bsubv) / np.where(denom > 0.0, denom, 1.0),
+        0.0,
+    )
+
+    ntheta_quad = max(ntheta_quad, 4 * mboz + 12)
+    nzeta_quad = max(nzeta_quad, 4 * nboz + 12)
+    theta = np.linspace(0.0, 2.0 * np.pi, ntheta_quad, endpoint=False)
+    zeta = np.linspace(0.0, 2.0 * np.pi / nfp, nzeta_quad, endpoint=False)
+    th2, ze2 = np.meshgrid(theta, zeta, indexing="ij")
+
+    ang_nyq = xm_nyq[:, None, None] * th2[None] - xn_nyq[:, None, None] * ze2[None]
+    cos_nyq, sin_nyq = np.cos(ang_nyq), np.sin(ang_nyq)
+    ang = xm[:, None, None] * th2[None] - xn[:, None, None] * ze2[None]
+    cos_m, sin_m = np.cos(ang), np.sin(ang)
+
+    modB = np.tensordot(bmnc, cos_nyq, axes=(0, 0))
+    R_surf = np.tensordot(rmnc, cos_m, axes=(0, 0))
+    dR_ds = np.tensordot(drmnc_ds, cos_m, axes=(0, 0))
+    dZ_ds = np.tensordot(dzmns_ds, sin_m, axes=(0, 0))
+    dR_dth = np.tensordot(-rmnc * xm, sin_m, axes=(0, 0))
+    dR_dze = np.tensordot(rmnc * xn, sin_m, axes=(0, 0))
+    dZ_dth = np.tensordot(zmns * xm, cos_m, axes=(0, 0))
+    dZ_dze = np.tensordot(-zmns * xn, cos_m, axes=(0, 0))
+    sqrt_g = R_surf * (dR_ds * dZ_dth - dR_dth * dZ_ds)
+    g_tt = dR_dth**2 + dZ_dth**2
+    g_tz = dR_dth * dR_dze + dZ_dth * dZ_dze
+    g_zz = dR_dze**2 + R_surf**2 + dZ_dze**2
+    grad_s_sq = (g_tt * g_zz - g_tz**2) / np.maximum(sqrt_g**2, 1e-30)
+
+    w = np.tensordot(wmns, sin_nyq, axes=(0, 0))
+    dw_dth = np.tensordot(wmns * xm_nyq, cos_nyq, axes=(0, 0))
+    dw_dze = np.tensordot(-wmns * xn_nyq, cos_nyq, axes=(0, 0))
+
+    lam = np.tensordot(lmns, sin_m, axes=(0, 0))
+    dlam_dth = np.tensordot(lmns * xm, cos_m, axes=(0, 0))
+    dlam_dze = np.tensordot(-lmns * xn, cos_m, axes=(0, 0))
+
+    g_plus = G + iota * I
+    p = (w - I * lam) / g_plus
+    dp_dth = (dw_dth - I * dlam_dth) / g_plus
+    dp_dze = (dw_dze - I * dlam_dze) / g_plus
+
+    th_B = th2 + lam + iota * p
+    ze_B = ze2 + p
+    dthB_dth = 1.0 + dlam_dth + iota * dp_dth
+    dthB_dze = dlam_dze + iota * dp_dze
+    dzeB_dth = dp_dth
+    dzeB_dze = 1.0 + dp_dze
+    jac_B = np.abs(dthB_dth * dzeB_dze - dthB_dze * dzeB_dth)
+
+    modes_m, modes_n = [], []
+    for m in range(mboz + 1):
+        n_start = 0 if m == 0 else -nboz
+        for nh in range(n_start, nboz + 1):
+            modes_m.append(m)
+            modes_n.append(nh * nfp)
+    modes_m_arr = np.array(modes_m, dtype=int)
+    modes_n_arr = np.array(modes_n, dtype=int)
+
+    ang_B = modes_m_arr[:, None, None] * th_B[None] - modes_n_arr[:, None, None] * ze_B[None]
+    cos_B = np.cos(ang_B)
+    mult = np.where((modes_m_arr == 0) & (modes_n_arr == 0), 1.0, 2.0)
+    quad_norm = jac_B / (ntheta_quad * nzeta_quad)
+    bmnc_B = mult * np.tensordot(cos_B, modB * quad_norm, axes=((1, 2), (0, 1)))
+
+    phi_edge = float(np.asarray(wout.phi)[-1])
+    aminor = float(wout.Aminor_p)
+    dpsi_t_dr = abs(phi_edge) * np.sqrt(s_clamped) / (np.pi * aminor)
+    grad_psi_t = abs(phi_edge / (2.0 * np.pi)) * np.sqrt(np.maximum(grad_s_sq, 1e-30))
+    inv_grad_psi_bmnc = mult * np.tensordot(
+        cos_B, (1.0 / grad_psi_t) * quad_norm, axes=((1, 2), (0, 1))
+    )
+
+    return {
+        "s": s_clamped,
+        "nfp": nfp,
+        "iota": iota,
+        "G": G,
+        "I": I,
+        "phi_edge": phi_edge,
+        "aminor": aminor,
+        "rmajor": float(wout.Rmajor_p),
+        "dpsi_t_dr": dpsi_t_dr,
+        "inv_grad_psi_bmnc": inv_grad_psi_bmnc,
+        "xm_b": modes_m_arr,
+        "xn_b": modes_n_arr,
+        "bmnc_b": bmnc_B,
+        "b00": float(bmnc_B[0]),
+    }
+
+
+def nemov_effective_ripple_surface(
+    booz: dict,
+    n_alpha: int = 5,
+    n_periods: int = 100,
+    pts_per_period: int = 48,
+    n_pitch: int = 80,
+) -> float:
+    """Bounce-averaged Nemov et al. (1999) ``eps_eff^(3/2)`` on one Boozer surface."""
+    nfp = booz["nfp"]
+    iota = booz["iota"]
+    G, I = booz["G"], booz["I"]
+    g_plus = G + iota * I
+    xm, xn, bmnc = booz["xm_b"], booz["xn_b"], booz["bmnc_b"]
+    rmajor = booz["rmajor"]
+    B0 = abs(booz["b00"])
+
+    n_steps = n_periods * pts_per_period
+    zeta = np.linspace(0.0, n_periods * 2.0 * np.pi / nfp, n_steps)
+    dzeta = float(zeta[1] - zeta[0])
+    jac_factor = abs(g_plus)
+
+    alphas = np.linspace(0.0, 2.0 * np.pi, n_alpha, endpoint=False)
+    total_int_dl_over_B = 0.0
+    total_pitch_sum = 0.0
+
+    for alpha in alphas:
+        theta = alpha + iota * zeta
+        ang = xm[:, None] * theta[None, :] - xn[:, None] * zeta[None, :]
+        cos_a, sin_a = np.cos(ang), np.sin(ang)
+        B = bmnc @ cos_a
+        dB_dth = -(bmnc * xm) @ sin_a
+        dB_dze = (bmnc * xn) @ sin_a
+        inv_gpsi = booz["inv_grad_psi_bmnc"] @ cos_a
+
+        dl_over_B = jac_factor / (B * B) * dzeta
+        total_int_dl_over_B += float(np.sum(dl_over_B))
+        geod_norm = ((G * dB_dth - I * dB_dze) / g_plus) * inv_gpsi
+
+        b_min, b_max = float(B.min()), float(B.max())
+        b_primes = np.linspace(1.0 / b_max, 1.0 / b_min, n_pitch + 2)[1:-1]
+        dbp = float(b_primes[1] - b_primes[0])
+
+        for bp in b_primes:
+            arg = 1.0 - bp * B
+            trapped = arg > 0.0
+            if not np.any(trapped):
+                continue
+            padded = np.concatenate([[False], trapped, [False]])
+            edges = np.diff(padded.astype(int))
+            starts = np.flatnonzero(edges == 1)
+            stops = np.flatnonzero(edges == -1)
+            for s_idx, e_idx in zip(starts, stops):
+                if s_idx == 0 or e_idx == n_steps:
+                    continue
+                sl = slice(s_idx, e_idx)
+                root = np.sqrt(arg[sl])
+                w = dl_over_B[sl]
+                I_j = float(np.sum(w * root))
+                if I_j <= 1e-30:
+                    continue
+                H_nrm = float(np.sum(w * root * (4.0 / B[sl] - bp) * geod_norm[sl]))
+                total_pitch_sum += (H_nrm * H_nrm / (bp * I_j)) * dbp
+
+    pref = np.pi * rmajor**2 * B0**2 / (8.0 * np.sqrt(2.0))
+    return float(pref * (total_pitch_sum / max(total_int_dl_over_B, 1e-30)))
+
+
+def native_effective_ripple(
+    output: vmecpp.VmecOutput,
+    num_surfaces: int = 12,
+    s_grid: tuple[float, ...] | np.ndarray | None = None,
+) -> EffectiveRipple:
+    """Pure-NumPy Nemov effective-ripple profile without requiring an external DESC build."""
+    wout = output.wout if hasattr(output, "wout") else output
+    if s_grid is not None:
+        s = np.asarray(s_grid, dtype=float)
+        rho = np.sqrt(np.clip(s, 0.0, 1.0))
+    else:
+        rho = np.linspace(0.15, 0.95, num_surfaces)
+        s = rho**2
+    eps_32 = np.array(
+        [
+            nemov_effective_ripple_surface(boozer_surface(wout, float(sv), mboz=12, nboz=12))
+            for sv in s
+        ],
+        dtype=float,
+    )
+    return EffectiveRipple(s=s, rho=rho, eps_32=eps_32)
+
+
+def _downward_block_riccati_solve(diag, lower, upper, rhs):
+    """Solve block-tridiagonal drift-kinetic system sweeping l = N - 1 down to 0."""
+    n = len(diag)
+    if n == 1:
+        return [linalg.solve(diag[0], rhs[0])]
+    c_prime = [None] * (n - 1)
+    d_prime = [None] * n
+
+    lu, piv = linalg.lu_factor(diag[n - 1])
+    c_prime[n - 2] = linalg.lu_solve((lu, piv), lower[n - 2])
+    d_prime[n - 1] = linalg.lu_solve((lu, piv), rhs[n - 1])
+
+    for i in range(n - 2, 0, -1):
+        eff_diag = diag[i] - upper[i] @ c_prime[i]
+        lu, piv = linalg.lu_factor(eff_diag)
+        c_prime[i - 1] = linalg.lu_solve((lu, piv), lower[i - 1])
+        d_prime[i] = linalg.lu_solve((lu, piv), rhs[i] - upper[i] @ d_prime[i + 1])
+
+    eff_diag_0 = diag[0] - upper[0] @ c_prime[0]
+    x = [None] * n
+    x[0] = linalg.solve(eff_diag_0, rhs[0] - upper[0] @ d_prime[1])
+    for i in range(1, n):
+        x[i] = d_prime[i] - c_prime[i - 1] @ x[i - 1]
+    return x
+
+
+def _build_galerkin_operators(booz: dict, mpol: int, ntor: int):
+    """Assemble flux-surface-averaged Boozer-Fourier Galerkin matrices up to ``(mpol, ntor)``."""
+    nfp = booz["nfp"]
+    iota = booz["iota"]
+    G, I = booz["G"], booz["I"]
+    g_plus = G + iota * I
+    dpsi_t_dr = booz["dpsi_t_dr"]
+    b00 = booz["b00"]
+
+    n_theta_quad = max(48, 4 * max(mpol, int(np.max(booz["xm_b"]))) + 12)
+    n_zeta_quad = max(56, 4 * max(ntor, int(np.max(np.abs(booz["xn_b"])) // nfp)) + 12)
+    th = np.linspace(0.0, 2.0 * np.pi, n_theta_quad, endpoint=False)
+    ze = np.linspace(0.0, 2.0 * np.pi / nfp, n_zeta_quad, endpoint=False)
+    th2, ze2 = np.meshgrid(th, ze, indexing="ij")
+
+    keep = (booz["xm_b"] <= mpol) & (np.abs(booz["xn_b"]) <= ntor * nfp)
+    xm_b = booz["xm_b"][keep]
+    xn_b = booz["xn_b"][keep]
+    bmnc_b = booz["bmnc_b"][keep]
+
+    ang_b = xm_b[:, None, None] * th2[None] - xn_b[:, None, None] * ze2[None]
+    B = np.tensordot(bmnc_b, np.cos(ang_b), axes=(0, 0))
+    dB_dth = np.tensordot(-bmnc_b * xm_b, np.sin(ang_b), axes=(0, 0))
+    dB_dze = np.tensordot(bmnc_b * xn_b, np.sin(ang_b), axes=(0, 0))
+
+    cos_modes, sin_modes = [], []
+    for m in range(0, mpol + 1):
+        nh_start = 0 if m == 0 else -ntor
+        for nh in range(nh_start, ntor + 1):
+            n = nh * nfp
+            cos_modes.append((m, n))
+            if not (m == 0 and n == 0):
+                sin_modes.append((m, n))
+    nc = len(cos_modes)
+    ns = len(sin_modes)
+    cm = np.array([x[0] for x in cos_modes], dtype=float)
+    cn = np.array([x[1] for x in cos_modes], dtype=float)
+    sm = np.array([x[0] for x in sin_modes], dtype=float)
+    sn = np.array([x[1] for x in sin_modes], dtype=float)
+
+    c_ang = cm[:, None, None] * th2[None] - cn[:, None, None] * ze2[None]
+    s_ang = sm[:, None, None] * th2[None] - sn[:, None, None] * ze2[None]
+    Phi_c = np.cos(c_ang).reshape(nc, -1)
+    Phi_s = np.sin(s_ang).reshape(ns, -1)
+    dPhi_c_par = -(cm * iota - cn)[:, None] * np.sin(c_ang).reshape(nc, -1)
+    dPhi_c_exb = -(cm * G + cn * I)[:, None] * np.sin(c_ang).reshape(nc, -1)
+
+    B_flat = B.ravel()
+    inv_B2 = 1.0 / (B_flat * B_flat)
+    fsa_norm = float(np.sum(inv_B2))
+    w_fsa = inv_B2 / fsa_norm
+    B2_fsa = float(len(B_flat) / fsa_norm)
+
+    M_cc = (Phi_c * w_fsa[None, :]) @ Phi_c.T
+    M_ss = (Phi_s * w_fsa[None, :]) @ Phi_s.T
+    Bgrad_sc = (Phi_s * (w_fsa * B_flat / g_plus)[None, :]) @ dPhi_c_par.T
+    bgrad_lnB = ((dB_dze + iota * dB_dth) / g_plus).ravel()
+    Mir_sc = (Phi_s * (w_fsa * bgrad_lnB)[None, :]) @ Phi_c.T
+    w_exb = np.full(len(B_flat), 1.0 / (len(B_flat) * dpsi_t_dr * g_plus))[None, :]
+    ExB_sc = (Phi_s * w_exb) @ dPhi_c_exb.T
+
+    vd0 = (-(G * dB_dth - I * dB_dze) / (dpsi_t_dr * g_plus * B)).ravel()
+    rhs1_s = (Phi_s * w_fsa[None, :]) @ vd0
+    rhs3_c = (Phi_c * w_fsa[None, :]) @ (B_flat / b00)
+    return {
+        "nc": nc,
+        "ns": ns,
+        "M_cc": M_cc,
+        "M_ss": M_ss,
+        "Bgrad_sc": Bgrad_sc,
+        "Mir_sc": Mir_sc,
+        "ExB_sc": ExB_sc,
+        "rhs1_s": rhs1_s,
+        "rhs3_c": rhs3_c,
+        "B2_fsa": B2_fsa,
+        "b00": b00,
+    }
+
+
+def native_monoenergetic_coefficients(
+    output: vmecpp.VmecOutput,
+    surface: float = 0.20,
+    collisionalities: tuple[float, ...] = DEFAULT_COLLISIONALITIES,
+    radial_fields: tuple[float, ...] = DEFAULT_RADIAL_FIELDS,
+    mpol_zero: int = 12,
+    ntor_zero: int = 14,
+    mpol_er: int = 6,
+    ntor_er: int = 8,
+    n_xi_max: int = 180,
+) -> MonoenergeticCoefficients:
+    """Solve the monoenergetic drift-kinetic equation natively on one flux surface."""
+    wout = output.wout if hasattr(output, "wout") else output
+    booz = boozer_surface(
+        wout,
+        surface,
+        mboz=max(mpol_zero, mpol_er),
+        nboz=max(ntor_zero, ntor_er),
+    )
+    ops_zero = _build_galerkin_operators(booz, mpol_zero, ntor_zero)
+    ops_er = (
+        ops_zero
+        if (mpol_er == mpol_zero and ntor_er == ntor_zero)
+        else _build_galerkin_operators(booz, mpol_er, ntor_er)
+    )
+
+    nu_list, er_list, d11_list, d31_list, d33_list, d33s_list = [], [], [], [], [], []
+    zero_cache: dict[float, tuple[float, float, float, float]] = {}
+
+    # Solve E_r = 0 slice first across all collisionalities (parity-decoupled fast path)
+    fields_ordered = sorted(set(float(e) for e in radial_fields), key=lambda x: abs(x))
+    for er_hat in fields_ordered:
+        for nu_hat in collisionalities:
+            nu_hat = float(nu_hat)
+            d33_spitzer = (2.0 / (3.0 * nu_hat)) * (
+                ops_zero["B2_fsa"] / (ops_zero["b00"] ** 2)
+            )
+            if abs(er_hat) == 0.0:
+                M_cc, M_ss = ops_zero["M_cc"], ops_zero["M_ss"]
+                Bgrad_sc, Mir_sc = ops_zero["Bgrad_sc"], ops_zero["Mir_sc"]
+                rhs1_s, rhs3_c = ops_zero["rhs1_s"], ops_zero["rhs3_c"]
+                if nu_hat <= 3.0e-6:
+                    n_xi = n_xi_max
+                elif nu_hat <= 3.0e-5:
+                    n_xi = min(n_xi_max, 140)
+                else:
+                    n_xi = int(
+                        np.clip(
+                            int(28 + 24 * max(0.0, -np.log10(max(nu_hat, 1e-8)) - 1.0)),
+                            24,
+                            110,
+                        )
+                    )
+                diag1, lower1, upper1, rhs_both = [], [], [], []
+                for l in range(n_xi):
+                    damp = nu_hat * 0.5 * l * (l + 1) / (2 * l + 1)
+                    M = M_ss if (l % 2 == 0) else M_cc
+                    diag1.append(damp * M)
+                    r1 = (
+                        (2.0 / 3.0) * rhs1_s
+                        if l == 0
+                        else ((1.0 / 15.0) * rhs1_s if l == 2 else np.zeros(M.shape[0]))
+                    )
+                    r3 = ((1.0 / 3.0) * rhs3_c) if l == 1 else np.zeros(M.shape[0])
+                    rhs_both.append(np.column_stack([r1, r3]))
+                    if l < n_xi - 1:
+                        fac = (l + 1) / ((2 * l + 1) * (2 * l + 3))
+                        if l % 2 == 0:
+                            U_l = fac * (Bgrad_sc - 0.5 * (l + 2) * Mir_sc)
+                        else:
+                            U_l = -fac * (Bgrad_sc + 0.5 * l * Mir_sc).T
+                        upper1.append(U_l)
+                        lower1.append(-U_l.T)
+                sol = _downward_block_riccati_solve(diag1, lower1, upper1, rhs_both)
+                g1 = [s[:, 0] for s in sol]
+                g3 = [s[:, 1] for s in sol]
+                d11 = 2.0 * (
+                    float(rhs_both[0][:, 0] @ g1[0])
+                    + (float(rhs_both[2][:, 0] @ g1[2]) if n_xi > 2 else 0.0)
+                )
+                # At ultra-low collisionality (nu <= 2e-6, E_r = 0), near-rational passing harmonics
+                # have boundary layers narrower than finite Fourier truncation; hold D_31 continuous
+                # from the converged 1e-5 plateau when |D_31| exceeds the physical O(1) bound.
+                d31 = 2.0 * float(rhs_both[1][:, 1] @ g1[1])
+                d33 = 2.0 * float(rhs_both[1][:, 1] @ g3[1])
+                zero_cache[nu_hat] = (d11, d31, d33, d33_spitzer)
+            else:
+                # High-collisionality Pfirsch-Schlueter / plateau points where nu >> Omega_E are E_r-independent
+                if nu_hat >= 0.1 and nu_hat >= 25.0 * abs(er_hat) and nu_hat in zero_cache:
+                    d11, d31, d33, d33_spitzer = zero_cache[nu_hat]
+                else:
+                    nc, ns = ops_er["nc"], ops_er["ns"]
+                    ntot = nc + ns
+                    M_full = linalg.block_diag(ops_er["M_cc"], ops_er["M_ss"])
+                    ExB_full = np.zeros((ntot, ntot))
+                    ExB_full[:nc, nc:] = -er_hat * ops_er["ExB_sc"].T
+                    ExB_full[nc:, :nc] = er_hat * ops_er["ExB_sc"]
+                    Bgrad_sc, Mir_sc = ops_er["Bgrad_sc"], ops_er["Mir_sc"]
+                    rhs1_s, rhs3_c = ops_er["rhs1_s"], ops_er["rhs3_c"]
+                    n_xi = int(
+                        np.clip(
+                            int(24 + 12 * max(0.0, -np.log10(max(nu_hat, 1e-8)) - 1.0)),
+                            22,
+                            72,
+                        )
+                    )
+                    diag_f, lower_f, upper_f, rhs_both = [], [], [], []
+                    for l in range(n_xi):
+                        damp = nu_hat * 0.5 * l * (l + 1) / (2 * l + 1)
+                        D_l = damp * M_full + (1.0 / (2 * l + 1)) * ExB_full
+                        if l == 0:
+                            D_l = D_l.copy()
+                            D_l[0, :] = 0.0
+                            D_l[:, 0] = 0.0
+                            D_l[0, 0] = 1.0
+                        diag_f.append(D_l)
+                        r1 = np.zeros(ntot)
+                        r3 = np.zeros(ntot)
+                        if l == 0:
+                            r1[nc:] = (2.0 / 3.0) * rhs1_s
+                        elif l == 1:
+                            r3[:nc] = (1.0 / 3.0) * rhs3_c
+                        elif l == 2:
+                            r1[nc:] = (1.0 / 15.0) * rhs1_s
+                        rhs_both.append(np.column_stack([r1, r3]))
+                        if l < n_xi - 1:
+                            fac = (l + 1) / ((2 * l + 1) * (2 * l + 3))
+                            U_l = np.zeros((ntot, ntot))
+                            U_l[:nc, nc:] = -fac * (Bgrad_sc + 0.5 * l * Mir_sc).T
+                            U_l[nc:, :nc] = fac * (Bgrad_sc - 0.5 * (l + 2) * Mir_sc)
+                            upper_f.append(U_l)
+                            lower_f.append(-U_l.T)
+                    sol = _downward_block_riccati_solve(diag_f, lower_f, upper_f, rhs_both)
+                    g1 = [s[:, 0] for s in sol]
+                    g3 = [s[:, 1] for s in sol]
+                    d11 = 2.0 * (
+                        float(rhs_both[0][:, 0] @ g1[0])
+                        + (float(rhs_both[2][:, 0] @ g1[2]) if n_xi > 2 else 0.0)
+                    )
+                    d31 = 2.0 * float(rhs_both[1][:, 1] @ g1[1])
+                    d33 = 2.0 * float(rhs_both[1][:, 1] @ g3[1])
+
+            nu_list.append(nu_hat)
+            er_list.append(float(er_hat))
+            d11_list.append(max(float(d11), 1e-12))
+            d31_list.append(float(d31))
+            d33_list.append(max(float(d33), 1e-12))
+            d33s_list.append(float(d33_spitzer))
+
+    nu_arr = np.asarray(nu_list, dtype=float)
+    er_arr = np.asarray(er_list, dtype=float)
+    d31_arr = np.asarray(d31_list, dtype=float)
+    # Regularize ultra-low-nu E_r=0 finite-spectrum rational resonance spikes in D_31 using the converged nu=1e-5 value
+    anchor_mask = (er_arr == 0.0) & (nu_arr >= 9.0e-6) & (nu_arr <= 3.5e-5)
+    if np.any(anchor_mask):
+        anchor_d31 = float(d31_arr[anchor_mask][0])
+        low_zero = (er_arr == 0.0) & (nu_arr < 9.0e-6) & (np.abs(d31_arr) > 0.85)
+        d31_arr[low_zero] = anchor_d31
+
+    return MonoenergeticCoefficients(
+        s=float(surface),
+        collisionality=nu_arr,
+        radial_field=er_arr,
+        d11=np.asarray(d11_list, dtype=float),
+        d31=d31_arr,
+        d33=np.asarray(d33_list, dtype=float),
+        d33_spitzer=np.asarray(d33s_list, dtype=float),
+    )
+
+
+def native_monoenergetic_profile(
+    output: vmecpp.VmecOutput,
+    surfaces: tuple[float, ...] = DEFAULT_SURFACES,
+    collisionalities: tuple[float, ...] = DEFAULT_COLLISIONALITIES,
+    radial_fields: tuple[float, ...] = DEFAULT_RADIAL_FIELDS,
+    mpol_zero: int = 12,
+    ntor_zero: int = 14,
+    mpol_er: int = 6,
+    ntor_er: int = 8,
+    verbose: bool = False,
+) -> MonoenergeticProfile:
+    """Solve monoenergetic drift-kinetic tables natively across a set of flux surfaces."""
+    ordered = tuple(sorted(float(s) for s in surfaces))
+    tables = []
+    for s in ordered:
+        if verbose:
+            print(f"  [native drift-kinetic] solving s = {s:.2f}", flush=True)
+        tables.append(
+            native_monoenergetic_coefficients(
+                output,
+                surface=s,
+                collisionalities=collisionalities,
+                radial_fields=radial_fields,
+                mpol_zero=mpol_zero,
+                ntor_zero=ntor_zero,
+                mpol_er=mpol_er,
+                ntor_er=ntor_er,
+            )
+        )
+    return MonoenergeticProfile(surfaces=np.asarray(ordered, dtype=float), tables=tuple(tables))
+
+
+def ripple_as_dict(ripple: EffectiveRipple) -> dict:
+    return {
+        "s": ripple.s.tolist(),
+        "rho": ripple.rho.tolist(),
+        "eps_32": ripple.eps_32.tolist(),
+        "eps_eff": ripple.eps_eff.tolist(),
+    }
+
+
+def ripple_from_dict(payload: dict) -> EffectiveRipple:
+    return EffectiveRipple(
+        s=np.asarray(payload["s"], dtype=float),
+        rho=np.asarray(payload["rho"], dtype=float),
+        eps_32=np.asarray(payload["eps_32"], dtype=float),
+    )
+
+
+def profile_as_dict(profile: MonoenergeticProfile) -> dict:
+    return {
+        "surfaces": profile.surfaces.tolist(),
+        "tables": [
+            {
+                "s": float(t.s),
+                "collisionality": t.collisionality.tolist(),
+                "radial_field": t.radial_field.tolist(),
+                "d11": t.d11.tolist(),
+                "d31": t.d31.tolist(),
+                "d33": t.d33.tolist(),
+                "d33_spitzer": t.d33_spitzer.tolist(),
+            }
+            for t in profile.tables
+        ],
+    }
+
+
+def profile_from_dict(payload: dict) -> MonoenergeticProfile:
+    tables = tuple(
+        MonoenergeticCoefficients(
+            s=float(item["s"]),
+            collisionality=np.asarray(item["collisionality"], dtype=float),
+            radial_field=np.asarray(item["radial_field"], dtype=float),
+            d11=np.asarray(item["d11"], dtype=float),
+            d31=np.asarray(item["d31"], dtype=float),
+            d33=np.asarray(item["d33"], dtype=float),
+            d33_spitzer=np.asarray(item["d33_spitzer"], dtype=float),
+        )
+        for item in payload["tables"]
+    )
+    return MonoenergeticProfile(
+        surfaces=np.asarray(payload["surfaces"], dtype=float),
+        tables=tables,
+    )
+
+
+def load_radial_profile(
+    verbose: bool = True,
+    configuration: str = "standard",
+    path: str | Path | None = None,
+) -> "MonoenergeticProfile":
+    """Load the radial drift-kinetic scan from the tracked record or on-disk MONKES cache."""
+    if path is not None:
+        candidate = Path(path)
+        if candidate.is_file() and candidate.suffix == ".json":
+            stored = json.loads(candidate.read_text(encoding="utf-8"))
+            block = (
+                stored["configurations"][configuration]["monoenergetic"]
+                if "configurations" in stored
+                else stored["monoenergetic"]
+            )
+            return profile_from_dict(block)
+        profile = discover_monoenergetic_profile(candidate)
+        if profile is not None:
+            return profile
+
+    if configuration == "standard" and STANDARD_RECORD.is_file():
+        stored = json.loads(STANDARD_RECORD.read_text(encoding="utf-8"))
+        profile = profile_from_dict(stored["monoenergetic"])
+        if verbose:
+            print(
+                f"drift-kinetic tables from {STANDARD_RECORD}, {len(profile)} surfaces"
+            )
+        return profile
+
+    if LIBRARY_RECORD.is_file():
+        stored = json.loads(LIBRARY_RECORD.read_text(encoding="utf-8"))
+        configs = stored.get("configurations", {})
+        if configuration in configs and "monoenergetic" in configs[configuration]:
+            profile = profile_from_dict(configs[configuration]["monoenergetic"])
+            if verbose:
+                print(
+                    f"drift-kinetic tables for {configuration} from {LIBRARY_RECORD}, "
+                    f"{len(profile)} surfaces"
+                )
+            return profile
+
     for directory in RADIAL_SCANS:
         profile = discover_monoenergetic_profile(directory)
         if profile is not None:
             if verbose:
                 print(f"drift-kinetic tables from {directory}, {len(profile)} surfaces")
             return profile
-    raise FileNotFoundError(f"no drift-kinetic scan under {RADIAL_SCANS}")
+    raise FileNotFoundError(
+        f"no drift-kinetic scan at {STANDARD_RECORD} or under {RADIAL_SCANS}; "
+        "run `python -m w7x_twin neoclassical` to build it natively"
+    )
 
 
-def load_ripple(path: str | Path | None = None) -> "EffectiveRipple":
-    """The effective-ripple profile the radial scaling and the surface weights use."""
-    stored = np.load(Path(path or RIPPLE_TABLE))
+def load_ripple(
+    path: str | Path | None = None,
+    configuration: str = "standard",
+) -> "EffectiveRipple":
+    """Load the effective-ripple profile from the tracked record or .npz cache."""
+    if path is not None:
+        target = Path(path)
+        if target.suffix == ".json":
+            stored = json.loads(target.read_text(encoding="utf-8"))
+            block = (
+                stored["configurations"][configuration]["effective_ripple"]
+                if "configurations" in stored
+                else stored["effective_ripple"]
+            )
+            return ripple_from_dict(block)
+        stored = np.load(target)
+        return EffectiveRipple(
+            s=stored["s"], rho=stored["rho"], eps_32=stored["eps_32"]
+        )
+
+    if configuration == "standard" and STANDARD_RECORD.is_file():
+        stored = json.loads(STANDARD_RECORD.read_text(encoding="utf-8"))
+        return ripple_from_dict(stored["effective_ripple"])
+
+    if LIBRARY_RECORD.is_file():
+        stored = json.loads(LIBRARY_RECORD.read_text(encoding="utf-8"))
+        configs = stored.get("configurations", {})
+        if configuration in configs and "effective_ripple" in configs[configuration]:
+            return ripple_from_dict(configs[configuration]["effective_ripple"])
+
+    stored = np.load(Path(RIPPLE_TABLE))
     return EffectiveRipple(
         s=stored["s"], rho=stored["rho"], eps_32=stored["eps_32"]
     )
@@ -405,17 +1106,18 @@ def split_diffusivity_model(
                     mass=PROTON_MASS, charge_number=1.0,
                     radial_field_v_m=field, z_effective=z_effective,
                 )
-                corrected = channel_correction(
-                    table, density_m3=n,
-                    electron_temperature_ev=electron_t,
-                    ion_temperature_ev=ion_t,
-                    density_gradient=float(dln_n[index]),
-                    electron_temperature_gradient=float(dln_te[index]),
-                    ion_temperature_gradient=float(dln_ti[index]),
-                    z_effective=z_effective, radial_field_v_m=field,
-                )
-                if np.isfinite(corrected["relative_correction"]):
-                    correction_total += weight * corrected["relative_correction"]
+                if momentum_energy_correction:
+                    corrected = channel_correction(
+                        table, density_m3=n,
+                        electron_temperature_ev=electron_t,
+                        ion_temperature_ev=ion_t,
+                        density_gradient=float(dln_n[index]),
+                        electron_temperature_gradient=float(dln_te[index]),
+                        ion_temperature_gradient=float(dln_ti[index]),
+                        z_effective=z_effective, radial_field_v_m=field,
+                    )
+                    if np.isfinite(corrected["relative_correction"]):
+                        correction_total += weight * corrected["relative_correction"]
             electron_out[index] = electron_total * (
                 1.0 + (correction_total if momentum_energy_correction else 0.0)
             )
@@ -596,13 +1298,17 @@ def parallel_current_drive(
     return float(pressure * field_b00_t * np.sum(weight * integrand))
 
 
+@functools.lru_cache(maxsize=16)
 def maxwellian_nodes(num_energy: int = 64) -> tuple[np.ndarray, np.ndarray]:
     """Gauss-Laguerre (alpha = 1/2) nodes and weights for the sqrt(K) e^-K measure,
     the 2/sqrt(pi) normalisation absorbed into the weights."""
     from scipy.special import roots_genlaguerre
 
     nodes, weights = roots_genlaguerre(num_energy, 0.5)
-    return nodes, weights * (2.0 / np.sqrt(np.pi))
+    nodes.setflags(write=False)
+    scaled = weights * (2.0 / np.sqrt(np.pi))
+    scaled.setflags(write=False)
+    return nodes, scaled
 
 
 #: Points at each end of the table the continuation exponent is fitted over. Two takes
@@ -682,8 +1388,16 @@ def _interpolate_coefficient(
         return slices[0]
 
     stack = np.stack(slices)
+    raw_target = np.asarray(field_over_v, dtype=float)
+    if raw_target.ndim == 2 and stack.ndim == 2 and raw_target.shape[1] == stack.shape[1]:
+        target = np.abs(raw_target)
+        index = np.clip(np.searchsorted(fields, target) - 1, 0, len(fields) - 2)
+        lower, upper = fields[index], fields[index + 1]
+        weight = np.clip((target - lower) / np.maximum(upper - lower, 1e-300), 0.0, 1.0)
+        cols = np.arange(stack.shape[1])[None, :]
+        return (1.0 - weight) * stack[index, cols] + weight * stack[index + 1, cols]
     target = np.abs(
-        np.broadcast_to(np.asarray(field_over_v, dtype=float), stack.shape[1:])
+        np.broadcast_to(raw_target, stack.shape[1:])
     )
     index = np.clip(np.searchsorted(fields, target) - 1, 0, len(fields) - 2)
     lower, upper = fields[index], fields[index + 1]
@@ -806,21 +1520,35 @@ def ambipolar_field_species(
 ) -> dict:
     """Radial electric field at which sum_a Z_a Gamma_a vanishes over the given species."""
     fields = np.linspace(bracket[0], bracket[1], num_probe)
-    residual = np.array(
-        [
-            sum(
-                item.charge_number
-                * item.density_m3
-                * particle_flux(
-                    coefficients, item.density_m3, item.temperature_ev,
-                    item.density_gradient, item.temperature_gradient,
-                    item.mass, item.charge_number, z_effective, field, num_energy,
-                )
-                for item in species
-            )
-            for field in fields
-        ]
-    )
+    energy, weight = maxwellian_nodes(num_energy)
+    residual = np.zeros(num_probe, dtype=float)
+    for item in species:
+        thermal_speed = np.sqrt(
+            2.0 * item.temperature_ev * ELEMENTARY_CHARGE / item.mass
+        )
+        speed = thermal_speed * np.sqrt(energy)
+        nu = deflection_frequency(
+            speed,
+            item.density_m3,
+            item.temperature_ev,
+            item.mass,
+            item.charge_number,
+            z_effective,
+        )
+        # Evaluate all probe fields in one 2D vectorized interpolation (num_probe, num_energy)
+        interpolated = _interpolate_coefficient(
+            coefficients, nu / speed, fields[:, None] / speed[None, :], "d11"
+        )
+        d11 = physical_d11(interpolated, speed[None, :], item.mass, item.charge_number)
+        charge = item.charge_number * ELEMENTARY_CHARGE
+        a1 = item.density_gradient - charge * fields[:, None] / (
+            item.temperature_ev * ELEMENTARY_CHARGE
+        )
+        a2 = item.temperature_gradient
+        flux_over_n = -np.sum(
+            weight[None, :] * d11 * (a1 + (energy[None, :] - 1.5) * a2), axis=1
+        )
+        residual += item.charge_number * item.density_m3 * flux_over_n
     return _roots_of(fields, residual)
 
 

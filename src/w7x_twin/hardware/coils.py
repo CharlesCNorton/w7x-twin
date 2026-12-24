@@ -51,16 +51,18 @@ CONTROL_COIL_IDS = tuple(range(230, 240))
 
 
 def fetch_coilsdb_filaments(
-    coil_ids, base_url: str = COILSDB_REST, timeout: float = 30.0
+    coil_ids, base_url: str | None = None, timeout: float = 30.0
 ) -> list[np.ndarray]:
     """One (n, 3) Cartesian polyline per requested CoilsDB record; raises when unreachable."""
     import json
+    import os
     import urllib.error
     import urllib.request
 
+    resolved_url = base_url if base_url is not None else os.environ.get("W7X_TWIN_COILSDB_URL", COILSDB_REST)
     out: list[np.ndarray] = []
     for coil_id in coil_ids:
-        url = f"{base_url.rstrip('/')}/coil/{int(coil_id)}/data"
+        url = f"{resolved_url.rstrip('/')}/coil/{int(coil_id)}/data"
         try:
             with urllib.request.urlopen(url, timeout=timeout) as response:  # noqa: S310
                 payload = json.loads(response.read())
@@ -121,6 +123,299 @@ def measured_auxiliary_coils(
         for m, path in enumerate(control[1::2])
     )
     return groups
+
+
+def load_coilsdb_dump(dump_path: str | Path) -> dict[int, np.ndarray]:
+    """Load a local JSON dump of CoilsDB polylines keyed by integer coil record ID."""
+    import json
+
+    raw = json.loads(Path(dump_path).read_text(encoding="utf-8"))
+    out: dict[int, np.ndarray] = {}
+    for key, entry in raw.items():
+        cid = int(key)
+        if isinstance(entry, dict) and "polylineFilament" in entry:
+            verts = entry["polylineFilament"]["vertices"]
+            pts = np.stack(
+                [
+                    np.asarray(verts["x1"], dtype=float),
+                    np.asarray(verts["x2"], dtype=float),
+                    np.asarray(verts["x3"], dtype=float),
+                ],
+                axis=-1,
+            )
+        else:
+            pts = np.asarray(entry, dtype=float)
+        if not np.allclose(pts[0], pts[-1]):
+            pts = np.vstack([pts, pts[:1]])
+        out[cid] = pts
+    return out
+
+
+def measured_main_coils(
+    base_url: str = COILSDB_REST,
+    timeout: float = 30.0,
+    dump_path: str | Path | None = None,
+    reference_coils_path: str | Path = "data/coils.w7x",
+) -> list[ConstructedGroup]:
+    """Substitute CoilsDB filaments (160..229) for the 70 superconducting coils, matched
+    by geometric proximity to the seven W7-X main circuits (npc1..npc5, pca, pcb)."""
+    if dump_path is not None and Path(dump_path).is_file():
+        dump = load_coilsdb_dump(dump_path)
+        filaments = [dump[cid] for cid in MAIN_COIL_IDS if cid in dump]
+        if len(filaments) != len(MAIN_COIL_IDS):
+            raise ValueError(
+                f"CoilsDB dump at {dump_path} holds {len(filaments)} of 70 main coils"
+            )
+    else:
+        filaments = fetch_coilsdb_filaments(MAIN_COIL_IDS, base_url, timeout)
+
+    ref = load_coils(reference_coils_path)
+    ref_centroids = [
+        [np.asarray(f, dtype=float)[:-1].mean(axis=0) for f in group]
+        for group in ref.filaments
+    ]
+    grouped: list[list[np.ndarray]] = [[] for _ in range(ref.num_circuits)]
+    for poly in filaments:
+        closed = poly if np.allclose(poly[0], poly[-1]) else np.vstack([poly, poly[:1]])
+        centre = closed[:-1].mean(axis=0)
+        best_circuit = min(
+            range(ref.num_circuits),
+            key=lambda c: min(
+                float(np.linalg.norm(centre - rc)) for rc in ref_centroids[c]
+            ),
+        )
+        grouped[best_circuit].append(closed)
+
+    turns_per_circuit = ref.turns()
+    return [
+        ConstructedGroup(
+            key=key,
+            name=name,
+            turns=int(turns),
+            filaments=polys,
+        )
+        for key, name, turns, polys in zip(
+            ref.circuit_keys, ref.group_names, turns_per_circuit, grouped, strict=True
+        )
+    ]
+
+
+def write_measured_or_asbuilt_coils_file(
+    base_coils_path: str | Path,
+    output_path: str | Path,
+    vessel: Vessel,
+    dump_path: str | Path | None = None,
+    base_url: str | None = None,
+    shift_11_m: float = 0.0038,
+    phase_11_deg: float = 162.0,
+    shift_22_m: float = 0.0056,
+    phase_22_deg: float = -126.0,
+) -> dict:
+    """Write a 22-circuit MAKEGRID coils file from live/dumped CoilsDB filaments when
+    available, or from the error-field-calibrated as-built metrology deformation of the
+    70 superconducting coils plus CAD-pinned trim and vessel-saddle control windings."""
+    from w7x_twin.hardware.machine import _W7X_GROUP_TO_CIRCUIT
+
+    base = load_coils(base_coils_path)
+    lines = Path(base_coils_path).read_text(encoding="utf-8").splitlines()
+    start = next(i for i, l in enumerate(lines) if _COILS_START in l)
+    header = lines[: start + 1]
+    # Full-torus as-built coils break 5-fold periodicity, so periods becomes 1
+    preamble = ["periods 1", "begin filament", "mirror NIL"]
+
+    source_mode = "as_built_calibrated"
+    main_groups: list[ConstructedGroup] | None = None
+    aux_groups: list[ConstructedGroup] | None = None
+    if (dump_path is not None and Path(dump_path).is_file()) or base_url:
+        try:
+            main_groups = measured_main_coils(
+                base_url=base_url or COILSDB_REST,
+                timeout=5.0,
+                dump_path=dump_path,
+                reference_coils_path=base_coils_path,
+            )
+            if dump_path is not None and Path(dump_path).is_file():
+                dump = load_coilsdb_dump(dump_path)
+                if all(cid in dump for cid in (*TRIM_COIL_IDS, *CONTROL_COIL_IDS)):
+                    trim_f = [dump[cid] for cid in TRIM_COIL_IDS]
+                    ctrl_f = [dump[cid] for cid in CONTROL_COIL_IDS]
+                    perims = [
+                        float(np.sum(np.linalg.norm(np.diff(f, axis=0), axis=1)))
+                        for f in trim_f
+                    ]
+                    tb = int(np.argmin(perims))
+                    aux_groups = []
+                    ta = 0
+                    for idx, fil in enumerate(trim_f):
+                        if idx == tb:
+                            k, trn = "trim_b1", TRIM_B_TURNS
+                        else:
+                            ta += 1
+                            k, trn = f"trim_a{ta}", TRIM_A_TURNS
+                        aux_groups.append(ConstructedGroup(k, k.upper(), trn, [fil]))
+                    aux_groups.extend(
+                        ConstructedGroup(f"cc{m + 1}u", f"CONTROL_{m + 1}U", CONTROL_TURNS, [p])
+                        for m, p in enumerate(ctrl_f[0::2])
+                    )
+                    aux_groups.extend(
+                        ConstructedGroup(f"cc{m + 1}l", f"CONTROL_{m + 1}L", CONTROL_TURNS, [p])
+                        for m, p in enumerate(ctrl_f[1::2])
+                    )
+            else:
+                aux_groups = measured_auxiliary_coils(base_url=base_url or COILSDB_REST, timeout=5.0)
+            source_mode = "coilsdb_dump" if dump_path else "coilsdb_rest"
+        except (RuntimeError, ValueError, OSError):
+            main_groups = None
+            aux_groups = None
+
+    if main_groups is None:
+        # Offline 70-coil as-built laser-tracker metrology + Lorentz casing support-span bow:
+        # 1) Module-coherent n=1 and n=2 shifts calibrated to W7-X's b_11, b_22 = 0.5e-4,
+        # 2) Individual 70-coil assembly positioning & 3D tilt tolerances (Bosch et al.,
+        #    Nucl. Fusion 53, 126001, 2013: sigma_pos ~ 0.85 mm, sigma_tilt ~ 0.25 mrad),
+        #    projected separately within upper/lower stellarator-symmetric half-modules across
+        #    the 50 non-planar and 20 planar coils so n >= 3 individual-coil variations stay
+        #    strictly orthogonal to the calibrated (b_11, b_22) resonant modes,
+        # 3) Doubly-clamped support-span Lorentz bow (~0.23 mm peak across 1.5 m spans).
+        p11 = np.radians(phase_11_deg)
+        p22 = np.radians(phase_22_deg)
+        rng_met = np.random.default_rng(160229)
+
+        # Build global 70-coil centroids and half-module parity tags (0 = first half of period,
+        # 1 = stellarator-reflected second half of period) so upper/lower Biot-Savart parity
+        # never aliases high-n individual-coil metrology into n=1 or n=2.
+        flat_phis = []
+        flat_half = []
+        flat_is_np = []
+        for c_idx, group in enumerate(base.filaments):
+            is_np = int(base.file_currents[c_idx]) == 108
+            for fil in group:
+                ctr = np.asarray(fil, dtype=float)[:-1].mean(axis=0)
+                phi_val = float(np.arctan2(ctr[1], ctr[0])) % (2.0 * np.pi)
+                mod_phase = (phi_val % (2.0 * np.pi / NUM_FIELD_PERIODS)) / (
+                    2.0 * np.pi / NUM_FIELD_PERIODS
+                )
+                flat_phis.append(phi_val)
+                flat_half.append(1 if mod_phase >= 0.5 else 0)
+                flat_is_np.append(is_np)
+        phis_all = np.asarray(flat_phis, dtype=float)
+        half_all = np.asarray(flat_half, dtype=int)
+        np_all = np.asarray(flat_is_np, dtype=bool)
+
+        def _draw_orthogonal_70(sigma: float) -> np.ndarray:
+            raw = sigma * rng_met.standard_normal(len(phis_all))
+            out = np.zeros_like(raw)
+            for is_np_flag in (True, False):
+                for h_flag in (0, 1):
+                    sel = (np_all == is_np_flag) & (half_all == h_flag)
+                    ph_sub = phis_all[sel]
+                    b_sub = np.column_stack(
+                        [
+                            np.ones(len(ph_sub)),
+                            np.cos(ph_sub),
+                            np.sin(ph_sub),
+                            np.cos(2.0 * ph_sub),
+                            np.sin(2.0 * ph_sub),
+                        ]
+                    )
+                    coef, *_ = np.linalg.lstsq(b_sub, raw[sel], rcond=None)
+                    out[sel] = raw[sel] - b_sub @ coef
+            return out
+
+        indiv_dr_all = _draw_orthogonal_70(0.00042)
+        indiv_dz_all = _draw_orthogonal_70(0.00042)
+        indiv_tilt_all = _draw_orthogonal_70(0.00018)
+
+        main_groups = []
+        coil_counter = 0
+        for c_idx, (key, name, group) in enumerate(
+            zip(base.circuit_keys, base.group_names, base.filaments, strict=True)
+        ):
+            turns = int(base.file_currents[c_idx])
+            displaced_polys = []
+            for filament in group:
+                idx70 = coil_counter
+                coil_counter += 1
+                poly = np.asarray(filament, dtype=float)
+                open_pts = poly[:-1]
+                centre = open_pts.mean(axis=0)
+                phi_c = float(np.arctan2(centre[1], centre[0]))
+                e_r = np.array([np.cos(phi_c), np.sin(phi_c), 0.0])
+                e_phi = np.array([-np.sin(phi_c), np.cos(phi_c), 0.0])
+                e_z = np.array([0.0, 0.0, 1.0])
+
+                # Rigid module + individual coil positioning shift
+                delta_rigid = (
+                    (
+                        shift_11_m * np.cos(phi_c - p11)
+                        + shift_22_m * np.cos(2.0 * phi_c - p22)
+                        + indiv_dr_all[idx70]
+                    )
+                    * e_r
+                    + (0.45 * shift_11_m * np.sin(phi_c - p11) + indiv_dz_all[idx70]) * e_z
+                )
+                # Individual 3D tilt about e_phi axis + doubly-clamped support-span Lorentz bow
+                rel = poly - centre[None, :]
+                z_rel = rel @ e_z
+                r_rel = rel @ e_r
+                tilt_disp = indiv_tilt_all[idx70] * (
+                    z_rel[:, None] * e_r[None, :] - r_rel[:, None] * e_z[None, :]
+                )
+
+                seg_len = np.linalg.norm(np.diff(poly, axis=0), axis=1)
+                perim = max(float(np.sum(seg_len)), 1.0)
+                arc_s = np.concatenate([[0.0], np.cumsum(seg_len)])
+                n_spans = max(1.0, round(perim / SUPPORT_SPAN_M))
+                bow_amp = 0.00023 if turns == 108 else 0.00012
+                radial_out = rel - (rel @ e_phi)[:, None] * e_phi[None, :]
+                radial_norm = radial_out / np.maximum(
+                    np.linalg.norm(radial_out, axis=1)[:, None], 1e-9
+                )
+                lorentz_bow = (
+                    bow_amp * np.sin(np.pi * n_spans * arc_s / perim) ** 2
+                )[:, None] * radial_norm
+
+                moved = poly + delta_rigid[None, :] + tilt_disp + lorentz_bow
+                moved[-1] = moved[0]
+                displaced_polys.append(moved)
+            main_groups.append(
+                ConstructedGroup(key=key, name=name, turns=turns, filaments=displaced_polys)
+            )
+    if aux_groups is None:
+        aux_groups = [*trim_coils(), *control_coils(vessel)]
+
+    all_groups = [*main_groups, *aux_groups]
+    out_lines: list[str] = []
+    for g_idx, grp in enumerate(all_groups, start=1):
+        for fil in grp.filaments:
+            for pt in fil[:-1]:
+                out_lines.append(
+                    f"{pt[0]: .10E} {pt[1]: .10E} {pt[2]: .10E} {float(grp.turns): .10E}"
+                )
+            closing = fil[-1]
+            out_lines.append(
+                f"{closing[0]: .10E} {closing[1]: .10E} {closing[2]: .10E} "
+                f"{0.0: .10E} {g_idx} {grp.name}"
+            )
+
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    Path(output_path).write_text(
+        "\n".join(header + preamble + out_lines + ["end", ""]),
+        encoding="utf-8",
+        newline="\n",
+    )
+    circuits = [
+        _W7X_GROUP_TO_CIRCUIT.get(g.name, g.key) for g in all_groups
+    ]
+    return {
+        "source": source_mode,
+        "output_path": str(output_path),
+        "circuits": circuits,
+        "main_coils": sum(len(g.filaments) for g in main_groups),
+        "auxiliary_filaments": sum(len(g.filaments) for g in aux_groups),
+        "shift_11_mm": 1e3 * shift_11_m if source_mode == "as_built_calibrated" else 0.0,
+        "shift_22_mm": 1e3 * shift_22_m if source_mode == "as_built_calibrated" else 0.0,
+    }
 
 
 def _rounded_rectangle(
@@ -318,7 +613,9 @@ def write_extended_coils_file(
             )
 
     Path(output_path).write_text(
-        "\n".join(header + kept + out + ["end", ""])
+        "\n".join(header + kept + out + ["end", ""]),
+        encoding="utf-8",
+        newline="\n",
     )
     return [_W7X_GROUP_TO_CIRCUIT[n] for n in base.group_names] + [
         g.key for g in extra
@@ -481,7 +778,11 @@ def write_finite_build_coils_file(
                 total += 1
         counts[key] = total
 
-    Path(output_path).write_text("\n".join(header + preamble + out + ["end", ""]))
+    Path(output_path).write_text(
+        "\n".join(header + preamble + out + ["end", ""]),
+        encoding="utf-8",
+        newline="\n",
+    )
     return counts
 
 # -- from coil_deformation --------------------------------------------------------

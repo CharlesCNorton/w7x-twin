@@ -1,13 +1,13 @@
 {
   "geometry": {
-    "geometry": "c6a51d4a7d32",
+    "geometry": "8238f093297b",
     "epoch": "hhf",
     "coils": "a1810c5f12e7",
     "constructed": "77ab55b77de4",
     "grid": "dbbc11b5c45b",
-    "template": "38dd0e23ff00",
+    "template": "87594b3f5beb",
     "vessel": "864272f7575e",
-    "components": "e234e9cda35f"
+    "components": "105f4d7749eb"
   },
   "configuration": "standard",
   "mode": [
@@ -20,46 +20,46 @@
   "published_relative_uncertainty": 0.3,
   "published_source": "Compensation of 1/1 and 2/2 error field in Wendelstein 7-X via divertor heat load symmetrization, Nucl. Fusion, doi:10.1088/1741-4326/ae738e, approximately 0.5e-4 for both b11 and b22",
   "reconstruction_radius_m": 7.57,
-  "pinned_radius_m": 7.028167605061066,
+  "pinned_radius_m": 7.0282993468966675,
   "pinned_radius_band_m": [
     7.0,
-    7.5649269736586495
+    7.565086284888386
   ],
   "scan": [
     {
       "radius_m": 7.0,
-      "b11": 5.082006135156182e-05,
-      "b11_per_ampere": 5.185720546077737e-07,
-      "ratio_to_published": 1.0164012270312364,
-      "current_for_published_a": 96.41861638267014
+      "b11": 5.082393621490657e-05,
+      "b11_per_ampere": 5.186115940296589e-07,
+      "ratio_to_published": 1.0164787242981312,
+      "current_for_published_a": 96.41126533924067
     },
     {
       "radius_m": 7.5,
-      "b11": 3.626324422451185e-05,
-      "b11_per_ampere": 3.700331043317536e-07,
-      "ratio_to_published": 0.725264884490237,
-      "current_for_published_a": 135.1230455185773
+      "b11": 3.6266423316903945e-05,
+      "b11_per_ampere": 3.7006554405004023e-07,
+      "ratio_to_published": 0.7253284663380789,
+      "current_for_published_a": 135.11120071540356
     },
     {
       "radius_m": 8.0,
-      "b11": 2.653505150792775e-05,
-      "b11_per_ampere": 2.707658317135485e-07,
-      "ratio_to_published": 0.530701030158555,
-      "current_for_published_a": 184.66140902481573
+      "b11": 2.653762008995922e-05,
+      "b11_per_ampere": 2.707920417342777e-07,
+      "ratio_to_published": 0.5307524017991844,
+      "current_for_published_a": 184.64353560679567
     },
     {
       "radius_m": 8.5,
-      "b11": 1.9943471263800023e-05,
-      "b11_per_ampere": 2.0350480881428595e-07,
-      "ratio_to_published": 0.39886942527600044,
-      "current_for_published_a": 245.69443980868732
+      "b11": 1.9945535989510116e-05,
+      "b11_per_ampere": 2.0352587744398079e-07,
+      "ratio_to_published": 0.3989107197902023,
+      "current_for_published_a": 245.6690059658983
     },
     {
       "radius_m": 9.0,
-      "b11": 1.5363105278734446e-05,
-      "b11_per_ampere": 1.5676638039524944e-07,
-      "ratio_to_published": 0.3072621055746889,
-      "current_for_published_a": 318.94593645612537
+      "b11": 1.536476807533598e-05,
+      "b11_per_ampere": 1.5678334770751e-07,
+      "ratio_to_published": 0.30729536150671954,
+      "current_for_published_a": 318.91141968264645
     }
   ]
 }

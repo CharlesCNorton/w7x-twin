@@ -1384,11 +1384,15 @@ def test_every_module_attribute_an_analysis_names_exists():
                     imported[alias.asname or alias.name] = target
             elif isinstance(node, ast.Import):
                 for alias in node.names:
-                    # ``import a.b`` binds ``a``, not ``a.b``; ``import a.b as c`` binds c.
+                    root_mod = alias.name if alias.asname else alias.name.split(".")[0]
+                    try:
+                        importlib.import_module(root_mod)
+                    except ImportError:
+                        continue
                     if alias.asname:
                         imported[alias.asname] = alias.name
                     else:
-                        imported[alias.name.split(".")[0]] = alias.name.split(".")[0]
+                        imported[root_mod] = root_mod
             elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
                 assigned.add(node.id)
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):

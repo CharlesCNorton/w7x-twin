@@ -1,13 +1,13 @@
 {
   "geometry": {
-    "geometry": "c6a51d4a7d32",
+    "geometry": "8238f093297b",
     "epoch": "hhf",
     "coils": "a1810c5f12e7",
     "constructed": "77ab55b77de4",
     "grid": "dbbc11b5c45b",
-    "template": "38dd0e23ff00",
+    "template": "87594b3f5beb",
     "vessel": "864272f7575e",
-    "components": "e234e9cda35f"
+    "components": "105f4d7749eb"
   },
   "checks": [
     {
@@ -121,7 +121,7 @@
     {
       "section": "Equilibrium, standard configuration",
       "quantity": "major radius",
-      "value": 5.5153410021081,
+      "value": 5.515361271124851,
       "unit": "m",
       "published": "5.5 m",
       "band": [
@@ -133,7 +133,7 @@
     {
       "section": "Equilibrium, standard configuration",
       "quantity": "minor radius",
-      "value": 0.49073620087963005,
+      "value": 0.4907361913444123,
       "unit": "m",
       "published": "about 0.5 m",
       "band": [
@@ -145,7 +145,7 @@
     {
       "section": "Equilibrium, standard configuration",
       "quantity": "aspect ratio",
-      "value": 11.238912051366936,
+      "value": 11.238953573028848,
       "unit": "",
       "published": "about 11",
       "band": [
@@ -157,7 +157,7 @@
     {
       "section": "Equilibrium, standard configuration",
       "quantity": "plasma volume",
-      "value": 26.217924170393477,
+      "value": 26.218019503068444,
       "unit": "m^3",
       "published": "26-30 m^3",
       "band": [
@@ -169,7 +169,7 @@
     {
       "section": "Equilibrium, standard configuration",
       "quantity": "transform on axis",
-      "value": 0.8495852194753465,
+      "value": 0.8498610048609594,
       "unit": "",
       "published": "about 0.85",
       "band": [
@@ -181,7 +181,7 @@
     {
       "section": "Equilibrium, standard configuration",
       "quantity": "transform at edge",
-      "value": 0.9537044689265297,
+      "value": 0.9538348824063541,
       "unit": "",
       "published": "just below 5/5",
       "band": [
@@ -193,7 +193,7 @@
     {
       "section": "Equilibrium, standard configuration",
       "quantity": "mirror term",
-      "value": 4.394507501833302,
+      "value": 4.394027956238321,
       "unit": "%",
       "published": "about 5 %",
       "band": [
@@ -205,7 +205,7 @@
     {
       "section": "Equilibrium, standard configuration",
       "quantity": "magnetic well",
-      "value": 1.0133237557887997,
+      "value": 1.0134124193964005,
       "unit": "%",
       "published": "about 1 %",
       "band": [
@@ -217,7 +217,7 @@
     {
       "section": "Equilibrium, high mirror (IPP reference 167)",
       "quantity": "mirror term",
-      "value": 10.054052970029298,
+      "value": 10.052168434586607,
       "unit": "%",
       "published": "about 10 %",
       "band": [
@@ -229,7 +229,7 @@
     {
       "section": "Equilibrium, high mirror (IPP reference 167)",
       "quantity": "transform on axis",
-      "value": 0.8564572195372704,
+      "value": 0.8563011047482981,
       "unit": "",
       "published": "about 0.86",
       "band": [
@@ -265,7 +265,7 @@
     {
       "section": "Traced field, sharing no machinery with the equilibrium solver",
       "quantity": "traced magnetic axis",
-      "value": 5.947424996569918,
+      "value": 5.947424996569919,
       "unit": "m",
       "published": "R = 5.947 m",
       "band": [
@@ -277,7 +277,7 @@
     {
       "section": "Traced field, sharing no machinery with the equilibrium solver",
       "quantity": "|B| on the traced axis",
-      "value": 2.501318827463678,
+      "value": 2.501318827463677,
       "unit": "T",
       "published": "2.5 T",
       "band": [
@@ -289,12 +289,12 @@
     {
       "section": "Records the newer analyses wrote, checked where they stand",
       "quantity": "trim mounting radius, pinned",
-      "value": 7.028167605061066,
+      "value": 7.0282993468966675,
       "unit": "m",
       "published": "outer vessel outboard surface at 7.570 m",
       "band": [
         7.0,
-        7.5649269736586495
+        7.565086284888386
       ],
       "agrees": true
     },
@@ -385,7 +385,7 @@
     {
       "section": "Records the newer analyses wrote, checked where they stand",
       "quantity": "coil deviations separated by the second harmonic",
-      "value": 152.01597988283737,
+      "value": 153.52474013374524,
       "unit": "x",
       "published": "a discrimination the 1/1 alone cannot make",
       "band": [
@@ -465,8 +465,20 @@
         0.0
       ],
       "agrees": true
+    },
+    {
+      "section": "Record dependencies",
+      "quantity": "turbulence/shear_quench.json inputs current",
+      "value": 0.0,
+      "unit": "",
+      "published": "digests of the 2 records it read",
+      "band": [
+        0.0,
+        0.0
+      ],
+      "agrees": true
     }
   ],
-  "agreed": 38,
-  "total": 38
+  "agreed": 39,
+  "total": 39
 }

@@ -79,19 +79,19 @@ SOURCES: dict[str, tuple[str, str, str]] = {
         "Fourier coefficients of the W7-X magnetic axis.",
     ),
     "vessel.part": (
-        f"{_GEO}/../vessel.part",
+        f"{_GEO}/vessel.part",
         "864272f7575e32e97bd24a875caa24dc84f3f312e2a4f3ce12266dcd516de415",
         "Plasma vessel contour, one field period as 41 toroidal cuts.",
     ),
     "w7x_free_bdy_vac.json": (
         f"{_VMECPP}/examples/data/w7x_free_bdy_vac.json",
-        "38dd0e23ff005c1b1b272493060622ce24e9d2be92add4adc620bf39ce9a2a07",
+        "87594b3f5beb38dd8f942abdff5da7530854fcbaa3f4d2f8f1cee27857ef7cff",
         "Free-boundary VMEC input supplying the boundary and axis every solve "
         "starts from.",
     ),
     "w7x.json": (
         f"{_VMECPP}/examples/data/w7x.json",
-        "fddb3daf1b571a5da4e229fc5712b9cfafd0cd7f51edc745ae0dfbd63afa984e",
+        "f078e9fc6ac0f5e06b6c7b8a1b45a67da8e27ab9a8bcb60ff7ea9d5d7ddda622",
         "Fixed-boundary VMEC input for the same configuration.",
     ),
     "reference/simsopt_W7-X.dat": (
@@ -137,8 +137,9 @@ def fetch(url: str, destination: Path, expected: str) -> None:
     print(f"  {destination.name:32s} {len(payload) / 1024:9.1f} kB  sha256 ok")
 
 
-def run_fetch() -> int:
-    target = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("data")
+def run_fetch(destination: Path | None = None) -> int:
+    positional = [a for a in sys.argv[1:] if not a.startswith("-")]
+    target = destination or (Path(positional[0]) if positional else Path("data"))
     target.mkdir(parents=True, exist_ok=True)
     print(f"writing to {target.resolve()}")
     for name, commit in COMMITS.items():
@@ -183,12 +184,94 @@ def stale_generated(target: Path, path: Path) -> bool:
         )
 
 
-def build_generated(target: Path, finite_build: bool = False) -> list[str]:
-    """Write the coils files the package generates; returns what it built."""
+KOEBERL_ZENODO_URL = (
+    "https://zenodo.org/api/records/8095035/files/Koeberl_MaxEnt_2023_data.zip/content"
+)
+KOEBERL_ZENODO_MD5 = "2e95d04bbc8164b92c609e2d16c7a8e7"
+PFC_RECUT_RECORD = Path(__file__).resolve().parents[1] / "records" / "pfc_recut.json"
+
+
+def apply_cached_recut(pfc_dir: Path) -> int:
+    """Apply the packaged CAD-recut target and baffle contours onto fetched ORNL files."""
+    if not PFC_RECUT_RECORD.is_file() or not pfc_dir.is_dir():
+        return 0
+    stored = json.loads(PFC_RECUT_RECORD.read_text(encoding="utf-8"))
+    updated = 0
+    for filename, payload in stored.get("components", {}).items():
+        path = pfc_dir / filename
+        if not path.is_file():
+            continue
+        component = walls.load_component(path, filename)
+        new_r = np.asarray(payload["r_cm"], dtype=float) / 100.0
+        new_z = np.asarray(payload["z_cm"], dtype=float) / 100.0
+        before = path.read_bytes()
+        rewrite(path, component, new_r, new_z)
+        if path.read_bytes() != before:
+            updated += 1
+    return updated
+
+
+def fetch_koeberl_benchmark(target: Path) -> bool:
+    """Download and verify Zenodo 8095035 into data/benchmarks/koeberl."""
+    import gzip
+    import zipfile
+
+    wout = target / "benchmarks/koeberl/Koeberl_MaxEnt_2023_data/data/eval_2000/wout_vmec_aux.nc"
+    if wout.is_file():
+        print(f"  {'benchmarks/koeberl':22s} already there")
+        return True
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        ),
+        "Accept": "*/*",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Accept-Encoding": "gzip, deflate",
+        "Upgrade-Insecure-Requests": "1",
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Site": "none",
+        "Sec-Fetch-User": "?1",
+    }
+    archive = target / "benchmarks/koeberl/Koeberl_MaxEnt_2023_data.zip"
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    req = urllib.request.Request(KOEBERL_ZENODO_URL, headers=headers)
+    with urllib.request.urlopen(req, timeout=300) as response:  # noqa: S310
+        payload = response.read()
+        if response.headers.get("Content-Encoding") == "gzip":
+            payload = gzip.decompress(payload)
+    digest = hashlib.md5(payload).hexdigest()  # noqa: S324
+    if digest != KOEBERL_ZENODO_MD5:
+        raise DigestMismatch(
+            f"Koeberl_MaxEnt_2023_data.zip: expected md5 {KOEBERL_ZENODO_MD5}, got {digest}"
+        )
+    archive.write_bytes(payload)
+    with zipfile.ZipFile(archive) as zf:
+        wanted = "Koeberl_MaxEnt_2023_data/data/eval_2000/wout_vmec_aux.nc"
+        matches = [n for n in zf.namelist() if n.endswith("eval_2000/wout_vmec_aux.nc")]
+        for member in matches or [wanted]:
+            zf.extract(member, archive.parent)
+    archive.unlink(missing_ok=True)
+    print(f"  {'benchmarks/koeberl':22s} {len(payload) / 1e6:6.1f} MB  md5 ok")
+    return wout.is_file()
+
+
+def build_generated(
+    target: Path, finite_build: bool = False, benchmarks: bool = False
+) -> list[str]:
+    """Write the coils files and CAD-recut contours the package generates; returns what it built."""
     from w7x_twin.hardware import coils as coil_geometry
     from w7x_twin.hardware import walls
 
+    (target / "cad").mkdir(parents=True, exist_ok=True)
     built: list[str] = []
+    recut_count = apply_cached_recut(target / "pfc")
+    if recut_count:
+        print(f"  {'pfc/* (CAD recut)':22s} updated {recut_count} component contours")
+        built.append("pfc")
+    else:
+        print(f"  {'pfc/* (CAD recut)':22s} already on the CAD-recut contours")
     base = target / "coils.w7x"
 
     extended = target / "coils.w7x_full"
@@ -228,22 +311,27 @@ def build_generated(target: Path, finite_build: bool = False) -> list[str]:
             f"{sum(counts.values())} filaments"
         )
         built.append(pack.name)
+
+    if benchmarks:
+        if fetch_koeberl_benchmark(target):
+            built.append("benchmarks/koeberl")
     return built
 
 
 def run_prepare() -> int:
     target = Path("data")
     finite_build = "--finite-build" in sys.argv
+    benchmarks = "--benchmarks" in sys.argv
 
     missing = [name for name in SOURCES if not (target / name).is_file()]
     if missing or not (target / "pfc").is_dir():
         print(f"fetching {len(missing)} machine-description files")
-        run_fetch()
+        run_fetch(target)
     else:
         print(f"{len(SOURCES)} machine-description files already in {target}")
 
     print("\nbuilding what the package makes for itself")
-    build_generated(target, finite_build)
+    build_generated(target, finite_build=finite_build, benchmarks=benchmarks)
 
     print()
     absent = [
@@ -872,7 +960,7 @@ def rewrite(path: Path, component, new_r: np.ndarray, new_z: np.ndarray) -> None
             out.append("  " + " ".join(f"{c:>10s}" for c in columns))
             cursor += 1
     out.extend(lines[cursor:])
-    path.write_text("\n".join(out))
+    path.write_text("\n".join(out), encoding="utf-8", newline="\n")
 
 
 def run_cut_contours() -> int:
@@ -1691,8 +1779,6 @@ EXPORT_BUNDLES = (
 UNSTAMPED: dict[str, str] = {
     "results/hardware/toolchain.json":
         "a roster of external binaries, which no geometry enters",
-    "results/turbulence/shear_quench.json":
-        "no command in this package writes it, so nothing stamps it",
 }
 
 #: The command that writes each record, so a stale entry names what refreshes it.
@@ -1712,13 +1798,18 @@ WRITTEN_BY: dict[str, str] = {
     "results/equilibrium/spec.json": "spec",
     "results/equilibrium/stability_limits.json": "stability",
     "results/equilibrium/winding_pack.json": "winding",
+    "results/exhaust/connection_length.json": "connection-length",
     "results/exhaust/heat_flux.json": "exhaust",
     "results/exhaust/recycling_pressure.json": "recycling",
+    "results/exhaust/sol_3d.json": "sol3d",
     "results/exhaust/strike_line_migration.json": "migration",
     "results/exhaust/target_incidence.json": "incidence",
     "results/hardware/cad_geometry.json": "cad",
+    "results/hardware/coilsdb_substitution.json": "coilsdb",
     "results/magnetics/error_field.json": "errorfield",
     "results/magnetics/plasma_response.json": "response",
+    "results/neoclassical/neoclassical_library.json": "neoclassical",
+    "results/neoclassical/neoclassical_standard.json": "neoclassical",
     "results/plasma/ambipolar_field.json": "efield",
     "results/plasma/bootstrap_routes.json": "bootstrap",
     "results/plasma/computed.json": "computed",
@@ -1730,6 +1821,11 @@ WRITTEN_BY: dict[str, str] = {
     "results/turbulence/growth_rate_grid.json": "growth-rate-grid",
     "results/turbulence/gyrokinetic.json": "gyrokinetic",
     "results/turbulence/mixing_length_constant.json": "saturation",
+    "results/turbulence/shear_quench.json": "shear-quench",
+    "results/twin/campaign_prediction.json": "campaign",
+    "results/twin/equilibrium_reconstruction.json": "reconstruct",
+    "results/twin/realtime_assimilation.json": "assimilate",
+    "results/twin/synthetic_diagnostics.json": "diagnostics",
     "results/validation.json": "validate",
 }
 
@@ -1750,6 +1846,10 @@ DECLARES_READS: dict[str, tuple[str, ...]] = {
         "results/turbulence/growth_rate_grid.json",
     ),
     "results/plasma/turbulent_transport.json": (
+        "results/turbulence/growth_rate_grid.json",
+        "results/turbulence/mixing_length_constant.json",
+    ),
+    "results/turbulence/shear_quench.json": (
         "results/turbulence/growth_rate_grid.json",
         "results/turbulence/mixing_length_constant.json",
     ),

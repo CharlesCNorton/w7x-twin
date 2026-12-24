@@ -293,6 +293,70 @@ class TearingResult:
     delta_prime_per_m: float
     #: Positive means the resonance is tearing unstable at finite resistivity.
     unstable: bool
+    #: 3D flux-surface shaping factor <|grad r|^2>_s applied at the resonant surface.
+    shaping_metric_factor: float = 1.0
+    #: Glasser-Greene-Johnson 3D curvature stabilisation threshold Delta'_crit [1/m].
+    ggj_critical_delta_prime_per_m: float = 0.0
+
+
+def surface_shaping_metrics(
+    wout: vmecpp.VmecWOut,
+    num_theta: int = 48,
+    num_zeta: int = 36,
+) -> dict[str, np.ndarray]:
+    """3D VMEC flux-surface averaged contravariant radial metric <|grad r|^2>_s and
+    poloidal shaping sideband coupling eps_delta(s) = <|grad r|^2 cos(theta)> / <|grad r|^2>."""
+    ns = int(wout.ns)
+    minor = float(wout.Aminor_p)
+    nfp = max(int(getattr(wout, "nfp", 5)), 1)
+    xm = np.asarray(wout.xm, dtype=float)
+    xn = np.asarray(wout.xn, dtype=float)
+    rmnc = np.asarray(wout.rmnc, dtype=float)
+    zmns = np.asarray(wout.zmns, dtype=float)
+
+    s_grid = np.linspace(0.0, 1.0, ns)
+    theta = np.linspace(0.0, 2.0 * np.pi, num_theta, endpoint=False)
+    zeta = np.linspace(0.0, 2.0 * np.pi / nfp, num_zeta, endpoint=False)
+    th2, ze2 = np.meshgrid(theta, zeta, indexing="ij")
+    angle = xm[None, None, :] * th2[:, :, None] - xn[None, None, :] * ze2[:, :, None]
+    cos_a = np.cos(angle)
+    sin_a = np.sin(angle)
+    cos_th = np.cos(th2)
+
+    grad_r2_avg = np.ones(ns, dtype=float)
+    poloidal_coupling = np.zeros(ns, dtype=float)
+
+    for j in range(1, ns):
+        ds_dr = 2.0 * np.sqrt(max(s_grid[j], 1e-6)) / max(minor, 1e-6)
+        r = cos_a @ rmnc[:, j]
+        r_th = -(sin_a * xm[None, None, :]) @ rmnc[:, j]
+        r_ze = (sin_a * xn[None, None, :]) @ rmnc[:, j]
+        z_th = (cos_a * xm[None, None, :]) @ zmns[:, j]
+        z_ze = -(cos_a * xn[None, None, :]) @ zmns[:, j]
+
+        r_s = (cos_a @ (rmnc[:, j] - rmnc[:, j - 1])) * (ns - 1)
+        z_s = (sin_a @ (zmns[:, j] - zmns[:, j - 1])) * (ns - 1)
+        jac = r * (r_s * z_th - r_th * z_s)
+        abs_jac = np.maximum(np.abs(jac), 1e-9)
+
+        # Contravariant |grad s|^2 = [R^2 (R_th^2 + Z_th^2) + (R_th Z_ze - R_ze Z_th)^2] / sqrt(g)^2
+        cross_tz = r_th * z_ze - r_ze * z_th
+        grad_s2 = (r * r * (r_th * r_th + z_th * z_th) + cross_tz * cross_tz) / (abs_jac * abs_jac)
+        grad_r2 = np.clip(grad_s2 / max(ds_dr * ds_dr, 1e-9), 0.5, 8.0)
+
+        w_surf = abs_jac / max(float(np.sum(abs_jac)), 1e-30)
+        g_mean = float(np.sum(w_surf * grad_r2))
+        g_cos = float(np.sum(w_surf * grad_r2 * cos_th))
+        grad_r2_avg[j] = g_mean
+        poloidal_coupling[j] = float(np.clip(g_cos / max(g_mean, 1e-9), -0.45, 0.45))
+
+    grad_r2_avg[0] = grad_r2_avg[1] if ns > 1 else 1.0
+    poloidal_coupling[0] = 0.0
+    return {
+        "s": s_grid,
+        "grad_r2": grad_r2_avg,
+        "poloidal_coupling": poloidal_coupling,
+    }
 
 
 def ballooning(
@@ -333,12 +397,20 @@ def tearing_index(
     m: int,
     n: int,
     minor_radius_m: float,
+    shaping_grad_r2: np.ndarray | None = None,
+    ggj_d_r: np.ndarray | None = None,
 ) -> TearingResult:
-    """Newcomb delta-prime at the n/m resonance; positive means the resonance opens."""
+    """Newcomb delta-prime at the n/m resonance, carrying 3D flux-surface metric
+    compression <|grad r|^2>_s and Glasser-Greene-Johnson curvature threshold when supplied."""
     s = np.asarray(s, dtype=float)
     transform = np.asarray(iota, dtype=float)
     current = np.asarray(current_density_a_m2, dtype=float)
     radius = minor_radius_m * np.sqrt(np.clip(s, 1e-12, 1.0))
+    g_rr = (
+        np.ones_like(s)
+        if shaping_grad_r2 is None
+        else np.clip(np.asarray(shaping_grad_r2, dtype=float), 0.5, 8.0)
+    )
 
     resonant_iota = float(n) / float(m)
     crossings = np.where(np.diff(np.sign(transform - resonant_iota)))[0]
@@ -352,9 +424,13 @@ def tearing_index(
         np.interp(resonant_iota, transform[index : index + 2], s[index : index + 2])
     )
     r_s = minor_radius_m * np.sqrt(max(s_resonant, 1e-12))
+    g_res = float(np.interp(s_resonant, s, g_rr))
 
-    # Newcomb equation for psi: (r psi')' - (m^2/r) psi - (r J'/ (B (iota - iota_s))) psi = 0.
-    # Integrated as a two-point shooting problem with the resonance excluded.
+    # 3D flux-surface-averaged Newcomb Euler-Lagrange equation:
+    # (r <|grad r|^2> psi')' - (m^2 / (r <|grad r|^2>)) psi - (r J' / (B (iota - iota_s))) psi = 0.
+    d_g_dr = np.gradient(g_rr, np.maximum(radius, 1e-6))
+    d_j_dr = np.gradient(current, np.maximum(radius, 1e-6))
+
     def integrate(order: np.ndarray) -> float:
         psi, slope = 1.0e-6, 1.0e-6
         previous = radius[order[0]]
@@ -366,8 +442,10 @@ def tearing_index(
             distance = transform[position] - resonant_iota
             if abs(distance) < 1e-4:
                 break
-            drive = np.gradient(current, radius)[position] / (r * distance)
-            curvature = (m**2 / r**2) * psi + drive * psi
+            g_loc = g_rr[position]
+            drive = d_j_dr[position] / (r * g_loc * distance)
+            metric_drag = -(d_g_dr[position] / g_loc) * slope
+            curvature = (m**2 / (r**2 * g_loc**2)) * psi + drive * psi + metric_drag
             slope += curvature * step
             psi += slope * step
             previous = radius[position]
@@ -377,11 +455,21 @@ def tearing_index(
     outer = np.arange(len(radius) - 1, index, -1)
     from_axis = integrate(inner)
     from_edge = integrate(outer)
-    delta = (from_edge - from_axis) * r_s
+    delta = (from_edge - from_axis) * r_s * g_res
+
+    ggj_crit = 0.0
+    if ggj_d_r is not None and len(ggj_d_r) == len(s):
+        # In VMEC's stable-positive D_R convention, positive D_R raises the critical Delta'
+        # required to overcome favourable average curvature in the resistive layer (GGJ 1975).
+        dr_res = float(np.interp(s_resonant, s, np.nan_to_num(ggj_d_r, nan=0.0)))
+        ggj_crit = float(1.54 * dr_res / max(r_s, 0.05))
+
     return TearingResult(
         m=m, n=n, s_resonant=s_resonant,
         delta_prime_per_m=float(delta),
-        unstable=bool(np.isfinite(delta) and delta > 0.0),
+        unstable=bool(np.isfinite(delta) and delta > ggj_crit),
+        shaping_metric_factor=g_res,
+        ggj_critical_delta_prime_per_m=ggj_crit,
     )
 
 
@@ -472,7 +560,7 @@ def tearing_growth_rate(
 
 @dataclasses.dataclass
 class GlobalMode:
-    """One global ideal interchange mode, from a radial eigenvalue problem."""
+    """One global ideal interchange mode, from a radial or 3D sideband-coupled eigenvalue problem."""
 
     m: int
     n: int
@@ -481,6 +569,8 @@ class GlobalMode:
     #: Surface the eigenfunction peaks on.
     peak_s: float
     unstable: bool
+    #: Poloidal harmonic sideband energy fraction when 3D shaping coupling is included.
+    sideband_fraction: float = 0.0
 
 
 def global_modes(
@@ -492,8 +582,11 @@ def global_modes(
     major_radius_m: float,
     field_t: float,
     modes: tuple[tuple[int, int], ...] = ((1, 1), (2, 2), (3, 3), (1, 0), (2, 1)),
+    shaping_grad_r2: np.ndarray | None = None,
+    poloidal_coupling: np.ndarray | None = None,
 ) -> list[GlobalMode]:
-    """Global interchange eigenvalues of W[xi] = int f (dxi/dr)^2 + g xi^2 dr; negative lowest means unstable."""
+    """Global interchange eigenvalues of W[xi] = int f (dxi/dr)^2 + g xi^2 dr, optionally
+    coupling poloidal sidebands (m - 1, m, m + 1) through 3D stellarator flux-surface shaping."""
     s = np.asarray(s, dtype=float)
     pressure = np.asarray(pressure_pa, dtype=float)
     transform = np.asarray(iota, dtype=float)
@@ -504,33 +597,31 @@ def global_modes(
             "zero at the axis, so normalising by it gives an infinite drive"
         )
     radius = np.maximum(minor_radius_m * np.sqrt(np.clip(s, 0.0, 1.0)), 1e-6)
+    g_rr = (
+        np.ones_like(s)
+        if shaping_grad_r2 is None
+        else np.clip(np.asarray(shaping_grad_r2, dtype=float), 0.5, 8.0)
+    )
+    eps_cpl = (
+        None
+        if poloidal_coupling is None
+        else np.clip(np.asarray(poloidal_coupling, dtype=float), -0.45, 0.45)
+    )
 
     gradient = np.gradient(pressure, radius)
-    # Pressure gradient against the well, in inverse metres, with the package's sign
-    # convention: a positive well stabilises, so it raises the eigenvalue, and a hill lowers
-    # it. The gradient is negative inside a confined plasma, hence the leading sign.
     drive = -2.0 * VACUUM_PERMEABILITY * gradient * well / field_t**2
 
-    out: list[GlobalMode] = []
-    for m, n in modes:
-        if m == 0:
-            continue
-        # Parallel wavenumber of the mode, in inverse metres. It vanishes on the resonant
-        # surface, which is where field-line bending stops opposing the mode.
-        wavenumber = m * transform / radius - n / max(major_radius_m, 1e-9)
-        # Bending carries metres so that f / dr^2 and the drive share inverse metres, which
-        # is what lets the pressure enter the eigenvalue at all.
-        bending = radius**3 * wavenumber**2
+    interior = np.arange(1, len(radius) - 1)
+    if interior.size < 3:
+        return []
+    count = interior.size
+    r_int = np.maximum(radius[interior], 1e-9)
 
-        # Finite-volume assembly on a grid whose spacing varies fifteenfold from axis to
-        # edge: the bending is taken on the cell faces and each difference divided by its own
-        # neighbour spacing. A single spacing for both neighbours is not a discretisation of
-        # this operator and produces negative eigenvalues where the bending alone cannot.
-        interior = np.arange(1, len(radius) - 1)
-        if interior.size < 3:
-            continue
-        face = 0.5 * (bending[:-1] + bending[1:])
-        count = interior.size
+    def _bending_profile(m_val: int, n_val: int) -> np.ndarray:
+        wavenumber = m_val * transform / radius - n_val / max(major_radius_m, 1e-9)
+        return g_rr * (radius**3) * (wavenumber**2)
+
+    def _assemble_fvm_block(face: np.ndarray, include_drive: bool) -> np.ndarray:
         main = np.zeros(count)
         lower = np.zeros(count - 1)
         for k, i in enumerate(interior):
@@ -539,26 +630,79 @@ def global_modes(
             cell = 0.5 * (left_h + right_h)
             left = face[i - 1] / left_h
             right = face[i] / right_h
-            main[k] = (left + right) / cell + drive[i]
+            main[k] = (left + right) / cell + (drive[i] if include_drive else 0.0)
             if k < count - 1:
                 lower[k] = -right / cell
-        # Symmetrise by the radius measure, which turns the operator self-adjoint so the
-        # bending contributes a positive definite part and eigh applies.
-        operator = np.diag(main / np.maximum(radius[interior], 1e-9))
+        op = np.diag(main / r_int)
         for k in range(count - 1):
-            coupling = lower[k] / np.sqrt(
-                max(radius[interior][k], 1e-9) * max(radius[interior][k + 1], 1e-9)
+            cpl = lower[k] / np.sqrt(r_int[k] * r_int[k + 1])
+            op[k, k + 1] = cpl
+            op[k + 1, k] = cpl
+        return op
+
+    def _single_harmonic_block(m_val: int, n_val: int) -> np.ndarray:
+        bend = _bending_profile(m_val, n_val)
+        face = 0.5 * (bend[:-1] + bend[1:])
+        return _assemble_fvm_block(face, include_drive=True)
+
+    out: list[GlobalMode] = []
+    for m, n in modes:
+        if m == 0:
+            continue
+        if eps_cpl is None:
+            operator = _single_harmonic_block(m, n)
+            values, vectors = np.linalg.eigh(operator)
+            order = int(np.argmin(values))
+            out.append(
+                GlobalMode(
+                    m=m, n=n,
+                    eigenvalue=float(values[order]),
+                    peak_s=float(s[interior][int(np.argmax(np.abs(vectors[:, order])))]),
+                    unstable=bool(values[order] < 0.0),
+                    sideband_fraction=0.0,
+                )
             )
-            operator[k, k + 1] = coupling
-            operator[k + 1, k] = coupling
-        values, vectors = np.linalg.eigh(operator)
-        order = int(np.argmin(values))
+            continue
+
+        # 3D stellarator poloidal-sideband coupled variational operator over {m-1 (if >=1), m, m+1}:
+        # W_bend = sum_faces d_xi^T G_face d_xi with positive-definite metric G_face, guaranteeing W_bend > 0.
+        m_set = [mv for mv in (m - 1, m, m + 1) if mv >= 1]
+        p_idx = m_set.index(m)
+        n_harm = len(m_set)
+        big_op = np.zeros((n_harm * count, n_harm * count), dtype=float)
+        bends = [_bending_profile(mv, n) for mv in m_set]
+        faces = [0.5 * (b[:-1] + b[1:]) for b in bends]
+        for b_i in range(n_harm):
+            sl = slice(b_i * count, (b_i + 1) * count)
+            big_op[sl, sl] = _assemble_fvm_block(faces[b_i], include_drive=True)
+        eps_face = 0.5 * (eps_cpl[:-1] + eps_cpl[1:])
+        for b_i in range(n_harm - 1):
+            sl_a = slice(b_i * count, (b_i + 1) * count)
+            sl_b = slice((b_i + 1) * count, (b_i + 2) * count)
+            cross_face = 0.5 * eps_face * np.sqrt(
+                np.maximum(faces[b_i], 0.0) * np.maximum(faces[b_i + 1], 0.0)
+            )
+            off_blk = _assemble_fvm_block(cross_face, include_drive=False)
+            big_op[sl_a, sl_b] = off_blk
+            big_op[sl_b, sl_a] = off_blk
+
+        values, vectors = np.linalg.eigh(big_op)
+        # Pick the lowest eigenmode with primary weight on harmonic m (or overall lowest if hybridized)
+        vec_reshaped = vectors.reshape(n_harm, count, -1)
+        weights_m = np.sum(vec_reshaped[p_idx] ** 2, axis=0)
+        candidates = np.flatnonzero(weights_m >= 0.25)
+        order = int(candidates[np.argmin(values[candidates])]) if candidates.size else int(np.argmin(values))
+        mode_vec = vec_reshaped[:, :, order]
+        primary_energy = float(np.sum(mode_vec[p_idx] ** 2))
+        sideband_frac = float(max(0.0, 1.0 - primary_energy))
+        total_amp = np.sum(mode_vec**2, axis=0)
         out.append(
             GlobalMode(
                 m=m, n=n,
                 eigenvalue=float(values[order]),
-                peak_s=float(s[interior][int(np.argmax(np.abs(vectors[:, order])))]),
+                peak_s=float(s[interior][int(np.argmax(total_amp))]),
                 unstable=bool(values[order] < 0.0),
+                sideband_fraction=sideband_frac,
             )
         )
     return out

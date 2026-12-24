@@ -1,13 +1,13 @@
 {
   "geometry": {
-    "geometry": "c6a51d4a7d32",
+    "geometry": "8238f093297b",
     "epoch": "hhf",
     "coils": "a1810c5f12e7",
     "constructed": "77ab55b77de4",
     "grid": "dbbc11b5c45b",
-    "template": "38dd0e23ff00",
+    "template": "87594b3f5beb",
     "vessel": "864272f7575e",
-    "components": "e234e9cda35f"
+    "components": "105f4d7749eb"
   },
   "reference": "Koeberl et al., MaxEnt 2023, Zenodo 8095035",
   "extcur_a": [
@@ -22,39 +22,39 @@
   "rows": [
     {
       "quantity": "axis R at phi = 0 [m]",
-      "computed": 5.964515357003816,
+      "computed": 5.9639980723288755,
       "reconstructed": 5.963322324978424,
-      "departure_percent": 0.020006163684875275
+      "departure_percent": 0.01133172606854697
     },
     {
       "quantity": "iota on axis",
-      "computed": 0.8542310859826212,
+      "computed": 0.8543592543771484,
       "reconstructed": 0.8580789506397486,
-      "departure_percent": -0.4484278112472723
+      "departure_percent": -0.4334911443552956
     },
     {
       "quantity": "iota at the edge",
-      "computed": 0.9593456630594813,
+      "computed": 0.9596800479726644,
       "reconstructed": 0.9567158087453764,
-      "departure_percent": 0.274883543270143
+      "departure_percent": 0.30983487470278215
     },
     {
       "quantity": "minor radius [m]",
-      "computed": 0.5013025894600649,
+      "computed": 0.5012875554924203,
       "reconstructed": 0.5013050597739835,
-      "departure_percent": -0.0004927765779502108
+      "departure_percent": -0.00349174244742525
     },
     {
       "quantity": "plasma volume [m3]",
-      "computed": 27.39763618944553,
+      "computed": 27.39369832550067,
       "reconstructed": 27.394341748394037,
-      "departure_percent": 0.012025990920871383
+      "departure_percent": -0.0023487437635044284
     },
     {
       "quantity": "beta [%]",
-      "computed": 0.7121828499912848,
+      "computed": 0.7122057140198655,
       "reconstructed": 0.7122390087697916,
-      "departure_percent": -0.007884822063290617
+      "departure_percent": -0.004674659702168065
     }
   ]
 }

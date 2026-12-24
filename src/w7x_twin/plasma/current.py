@@ -327,11 +327,16 @@ def solve_self_consistent(
             momentum_correction=momentum_correction,
         )
 
-    def solve(values: np.ndarray) -> vmecpp.VmecOutput:
+    def solve(values: np.ndarray, *, restart=None, cache: bool = True) -> vmecpp.VmecOutput:
         state = twin.state(
             configuration, scenario=_scenario_for(profiles, knots_s, values)
         )
-        return twin.solve(state, resolution)
+        if restart is not None:
+            try:
+                return twin.solve(state, resolution, restart_from=restart, cache=cache)
+            except RuntimeError:
+                pass
+        return twin.solve(state, resolution, cache=cache)
 
     output = solve(knots)
     residual = float("inf")
@@ -358,12 +363,12 @@ def solve_self_consistent(
         for k in range(num_knots):
             perturbed = knots.copy()
             perturbed[k] += step
-            _, achieved_k = vmec_jdotb(solve(perturbed))
+            _, achieved_k = vmec_jdotb(solve(perturbed, restart=output, cache=False))
             jacobian[:, k] = (achieved_k - achieved) / step
 
         update, *_ = np.linalg.lstsq(jacobian, -difference, rcond=None)
         knots = knots + damping * update
-        output = solve(knots)
+        output = solve(knots, restart=output)
 
     s, target_profile = bootstrap_target(output)
     _, achieved = vmec_jdotb(output)
@@ -459,7 +464,7 @@ FUNDAMENTAL_EIGENVALUE = 2.404825557695773**2
 
 
 def resistive_time(radius_m: np.ndarray, resistivity: np.ndarray) -> float:
-    """Lowest diffusive-mode decay time mu0 a^2 <1/eta> / j01^2, in seconds."""
+    """Lowest internal fixed-edge-voltage diffusive-mode decay time mu0 a^2 <1/eta> / j01^2, in seconds."""
     radius = np.asarray(radius_m, dtype=float)
     mean = float(
         np.trapezoid(radius / np.asarray(resistivity), radius)
@@ -468,15 +473,78 @@ def resistive_time(radius_m: np.ndarray, resistivity: np.ndarray) -> float:
     return float(MU0 * radius[-1] ** 2 * mean / FUNDAMENTAL_EIGENVALUE)
 
 
+def loop_inductive_time(
+    radius_m: np.ndarray,
+    resistivity: np.ndarray,
+    major_radius_m: float = 5.515,
+    internal_inductance: float = 0.65,
+    shaping_inductance_factor: float = 2.05,
+) -> float:
+    """Free-boundary 3D stellarator toroidal-loop L/R inductive time, carrying helical
+    axis path and non-circular bean/triangle flux-surface shaping impedance."""
+    radius = np.asarray(radius_m, dtype=float)
+    eta = np.maximum(np.asarray(resistivity, dtype=float), 1e-12)
+    minor = max(float(radius[-1]), 1e-6)
+    major = max(float(major_radius_m), minor * 1.5)
+    inductance_h = (
+        shaping_inductance_factor
+        * MU0
+        * major
+        * (float(np.log(8.0 * major / minor)) - 2.0 + 0.5 * internal_inductance)
+    )
+    conductance_s_m = float(np.trapezoid(2.0 * np.pi * radius / eta, radius))
+    resistance_ohm = 2.0 * np.pi * major / max(conductance_s_m, 1e-30)
+    return float(inductance_h / max(resistance_ohm, 1e-30))
+
+
+def neoclassical_resistivity(
+    s: np.ndarray,
+    temperature_ev: np.ndarray,
+    density_m3: np.ndarray,
+    z_effective: np.ndarray | float = 1.0,
+    coefficients=None,
+    ripple=None,
+) -> np.ndarray:
+    """Neoclassical parallel resistivity eta_Spitzer / f_cond(s), carrying trapped-particle reduction."""
+    eta_sp = spitzer_resistivity(temperature_ev, density_m3, z_effective)
+    if coefficients is None:
+        return eta_sp / 0.56
+    s_arr = np.asarray(s, dtype=float)
+    z_arr = np.broadcast_to(np.asarray(z_effective, dtype=float), s_arr.shape)
+    out = np.empty_like(eta_sp)
+    for idx, sv in enumerate(s_arr):
+        reduction = 0.0
+        for table, weight in neoclassical.surface_tables(
+            coefficients, float(sv), which="d33", ripple=ripple
+        ):
+            if weight == 0.0:
+                continue
+            red = conductivity_reduction(
+                table,
+                float(density_m3[idx]),
+                float(max(temperature_ev[idx], 5.0)),
+                float(z_arr[idx]),
+            )
+            reduction += weight * (red if np.isfinite(red) and red > 0.05 else 0.56)
+        out[idx] = eta_sp[idx] / max(reduction, 0.1)
+    return out
+
+
 def evolve(
     radius_m: np.ndarray,
     resistivity: np.ndarray,
     bootstrap_density_a_m2: np.ndarray,
     times_s: np.ndarray,
     initial_a_m2: np.ndarray | None = None,
+    major_radius_m: float | None = None,
+    internal_inductance: float = 0.5,
 ) -> Evolution:
-    """Integrate current diffusion implicitly in time, second order in radius,
-    with dj/dr = 0 on axis and zero loop voltage at the edge."""
+    """Integrate radial current diffusion implicitly in time, second order in radius.
+
+    With ``major_radius_m=None`` (default), enforces fixed zero edge loop voltage
+    ``eta(a)(j(a) - j_bs(a)) = 0`` (internal redistribution mode). With ``major_radius_m``
+    supplied, couples the edge electric field implicitly to the external toroidal-loop
+    self-inductance ``E_par(a) = -(L_ext / (2 pi R_0)) dI_tor/dt``."""
     radius = np.asarray(radius_m, dtype=float)
     eta = np.asarray(resistivity, dtype=float)
     target = np.asarray(bootstrap_density_a_m2, dtype=float)
@@ -486,7 +554,6 @@ def evolve(
     current = np.zeros(count) if initial_a_m2 is None else np.array(initial_a_m2, float)
     history = [current.copy()]
 
-    # With u = eta (j - j_bs), the implicit step is one tridiagonal solve per time level.
     dr = np.diff(radius)
     up = np.zeros(count)
     down = np.zeros(count)
@@ -494,6 +561,21 @@ def evolve(
         spacing = 0.5 * (dr[i] + dr[i - 1])
         up[i] = 0.5 * (radius[i] + radius[i + 1]) / (radius[i] * spacing * dr[i])
         down[i] = 0.5 * (radius[i] + radius[i - 1]) / (radius[i] * spacing * dr[i - 1])
+
+    # Trapezoidal radial quadrature weights w_k for I_tor = sum_k w_k j_k
+    quad_w = np.zeros(count)
+    quad_w[0] = 0.5 * dr[0] * (2.0 * np.pi * radius[0])
+    quad_w[-1] = 0.5 * dr[-1] * (2.0 * np.pi * radius[-1])
+    for i in range(1, count - 1):
+        quad_w[i] = 0.5 * (dr[i - 1] + dr[i]) * (2.0 * np.pi * radius[i])
+
+    l_ext_over_2pir = 0.0
+    if major_radius_m is not None and major_radius_m > 0.0:
+        minor = max(float(radius[-1]), 1e-6)
+        l_ext = 2.05 * MU0 * major_radius_m * (
+            float(np.log(8.0 * major_radius_m / minor)) - 2.0
+        )
+        l_ext_over_2pir = max(l_ext / (2.0 * np.pi * major_radius_m), 0.0)
 
     def operator(values: np.ndarray) -> np.ndarray:
         out = np.zeros(count)
@@ -507,7 +589,7 @@ def evolve(
     source = operator(target)
 
     for step in range(1, len(times)):
-        dt = float(times[step] - times[step - 1])
+        dt = max(float(times[step] - times[step - 1]), 1e-12)
         matrix = np.zeros((count, count))
         rhs = MU0 * current / dt - source
 
@@ -520,9 +602,17 @@ def evolve(
         matrix[0, 0] = 1.0
         matrix[0, 1] = -1.0
         rhs[0] = 0.0
-        # Edge: zero loop voltage, so eta (j - j_bs) vanishes there.
-        matrix[-1, -1] = 1.0
-        rhs[-1] = target[-1]
+        if l_ext_over_2pir > 0.0:
+            # Coupled external loop inductance boundary condition:
+            # eta(a) j^{n+1}(a) + (L_ext / (2 pi R_0 dt)) I_tor^{n+1} = eta(a) j_bs(a) + (L_ext / (2 pi R_0 dt)) I_tor^n
+            ind_coeff = l_ext_over_2pir / dt
+            matrix[-1, :] = ind_coeff * quad_w
+            matrix[-1, -1] += eta[-1]
+            rhs[-1] = eta[-1] * target[-1] + ind_coeff * float(quad_w @ current)
+        else:
+            # Fixed zero edge loop voltage
+            matrix[-1, -1] = 1.0
+            rhs[-1] = target[-1]
 
         current = np.linalg.solve(matrix, rhs)
         history.append(current.copy())
@@ -531,12 +621,17 @@ def evolve(
     enclosed = np.array(
         [float(np.trapezoid(2.0 * np.pi * radius * row, radius)) for row in profiles]
     )
+    tau_report = (
+        loop_inductive_time(radius, eta, major_radius_m, internal_inductance)
+        if major_radius_m is not None
+        else resistive_time(radius, eta)
+    )
     return Evolution(
         radius_m=radius,
         times_s=times,
         current_density_a_m2=profiles,
         enclosed_current_a=enclosed,
-        resistive_time_s=resistive_time(radius, eta),
+        resistive_time_s=tau_report,
     )
 
 
@@ -707,12 +802,20 @@ class Trace:
 def resistive_time_s(
     temperature_ev: float,
     minor_radius_m: float,
-    z_effective: float = 1.0,
+    z_effective: float = 1.5,
+    major_radius_m: float = 5.515,
+    trapped_reduction: float = 0.56,
 ) -> float:
-    """Inductive time of the column, mu_0 a^2 / eta at Spitzer resistivity, in seconds."""
-    # Spitzer perpendicular resistivity, ohm m, with a Coulomb logarithm of 15.
-    resistivity = 5.2e-5 * z_effective * 15.0 / max(temperature_ev, 1.0) ** 1.5
-    return float(MU0 * minor_radius_m**2 / max(resistivity, 1e-12))
+    """Toroidal-loop L/R inductive time for a parabolic temperature column of mean ``temperature_ev``."""
+    radius = np.linspace(1e-4, minor_radius_m, 81)
+    s = (radius / max(minor_radius_m, 1e-6)) ** 2
+    # Parabolic column whose cross-section average equals temperature_ev (axis = 2 * mean, edge = 100 eV)
+    te_profile = 100.0 + max(2.0 * temperature_ev - 100.0, 50.0) * (1.0 - s) ** 1.5
+    ne_profile = np.full_like(radius, 6.5e19)
+    eta_neo = spitzer_resistivity(te_profile, ne_profile, z_effective) / max(
+        trapped_reduction, 0.1
+    )
+    return loop_inductive_time(radius, eta_neo, major_radius_m=major_radius_m)
 
 
 def advance(

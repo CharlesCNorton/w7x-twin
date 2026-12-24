@@ -298,6 +298,7 @@ def solve(
                 chi_turbulent = 0.5 * chi_turbulent + 0.5 * turbulent
             if fraction:
                 radiated_density, radiated_inside = enclosed_radiation(electron)
+                radiated_inside = np.minimum(radiated_inside, 0.92 * deposited)
                 heat_flux = deposited - radiated_inside
             chi0 = 0.0 if anomalous is not None else solve_for_anomalous()
             electron, ion, energy = profile_for(chi0)
@@ -376,9 +377,11 @@ def solve_split(
     turbulent_local=None,
     shear_quench=None,
     field_capture: dict | None = None,
+    ion_heating: Heating | None = None,
 ) -> TransportSolution:
     """Two-temperature balance solved shell by shell on the local gradients; ``turbulent_local``
-    may be an (electron, ion) pair and ``shear_quench`` with ``field_capture`` damps it by the E_r shear."""
+    may be an (electron, ion) pair, ``ion_heating`` supplies direct fast-ion heating to the
+    ion channel, and ``shear_quench`` with ``field_capture`` damps turbulence by E_r shear."""
     s, dv_dr, minor, major = _geometry(output)
     radius = np.sqrt(s) * minor
     n = profiles.density(s)
@@ -386,9 +389,26 @@ def solve_split(
     deposition = heating.profile(s) * dv_dr
     increments = 0.5 * (deposition[1:] + deposition[:-1]) * np.diff(radius)
     cumulative = np.concatenate([[0.0], np.cumsum(increments)])
-    if cumulative[-1] <= 0:
+    if cumulative[-1] <= 0 and (ion_heating is None or ion_heating.power_w <= 0):
         raise ValueError("heating deposition integrates to zero")
-    deposited = heating.power_w * cumulative / cumulative[-1]
+    deposited = (
+        heating.power_w * cumulative / cumulative[-1]
+        if cumulative[-1] > 0 and heating.power_w > 0
+        else np.zeros_like(s)
+    )
+    if ion_heating is not None and ion_heating.power_w > 0:
+        dep_i = ion_heating.profile(s) * dv_dr
+        inc_i = 0.5 * (dep_i[1:] + dep_i[:-1]) * np.diff(radius)
+        cum_i = np.concatenate([[0.0], np.cumsum(inc_i)])
+        deposited_ion = (
+            ion_heating.power_w * cum_i / cum_i[-1]
+            if cum_i[-1] > 0
+            else np.zeros_like(s)
+        )
+        total_power_w = float(heating.power_w + ion_heating.power_w)
+    else:
+        deposited_ion = np.zeros_like(s)
+        total_power_w = float(heating.power_w)
 
     fraction = getattr(profiles, "carbon_fraction", 0.0)
     z_profile = (
@@ -426,9 +446,10 @@ def solve_split(
     else:
         electron_local, ion_local = turbulent_local
 
-    # One reference-temperature sweep per channel; the closure scales as the gyro-Bohm T^{3/2}.
+    # Two-segment uniform gradient grid for O(1) direct index lookup inside bisection:
+    # [0.0..8.0] at step 0.1 (indices 0..80), [8.0..80.0] at step 2.0 (indices 80..116)
     GRADIENT_GRID = np.concatenate(
-        [np.arange(0.0, 8.05, 0.1), np.linspace(8.5, 80.0, 36)]
+        [np.linspace(0.0, 8.0, 81), np.linspace(10.0, 80.0, 36)]
     )
     REFERENCE_EV = 1000.0
     electron_grid = ion_grid = None
@@ -457,9 +478,11 @@ def solve_split(
     def marched(
         flux_w: np.ndarray,
         chi_base: np.ndarray,
+        t_base_ref: np.ndarray,
         edge_ev: float,
         chi_grid: np.ndarray,
         quench: np.ndarray | None = None,
+        tau_scale: np.ndarray | None = None,
     ) -> np.ndarray:
         temperature = np.empty_like(s)
         temperature[-1] = edge_ev
@@ -468,28 +491,53 @@ def solve_split(
             mid_n = 0.5 * (n[k] + n[k + 1])
             carry = 0.5 * (dv_dr[k] + dv_dr[k + 1]) * mid_n * ELEMENTARY_CHARGE
             base = 0.5 * (chi_base[k] + chi_base[k + 1])
+            t_ref = max(0.5 * (t_base_ref[k] + t_base_ref[k + 1]), 50.0)
             flux = max(0.5 * (flux_w[k] + flux_w[k + 1]), 0.0)
             outer_t = temperature[k + 1]
             row = chi_grid[k]
             damp = 1.0 if quench is None else 0.5 * (quench[k] + quench[k + 1])
+            t_ratio_fac = (
+                1.0 if tau_scale is None else 0.5 * (tau_scale[k] + tau_scale[k + 1])
+            )
+
+            row_list = row.tolist()
+            t_inv_ref = 1.0 / REFERENCE_EV
 
             def imbalance(g: float) -> float:
                 mid_t = outer_t + 0.5 * g * dr
-                a_lt = minor * g / max(mid_t, 1.0)
-                turbulent = min(
-                    float(np.interp(a_lt, GRADIENT_GRID, row))
-                    * (mid_t / REFERENCE_EV) ** 1.5
-                    * damp,
-                    1e4,
-                )
-                return carry * (base + turbulent) * g - flux
+                a_lt = minor * g / (mid_t if mid_t > 1.0 else 1.0)
+                ratio_t = mid_t / t_ref
+                if ratio_t < 0.193:
+                    base_eff = base * 0.085
+                elif ratio_t > 8.55:
+                    base_eff = base * 25.0
+                else:
+                    base_eff = base * (ratio_t * (ratio_t**0.5))
+                # Direct O(1) two-segment linear lookup on GRADIENT_GRID
+                if a_lt <= 0.0:
+                    chi_ref = row_list[0]
+                elif a_lt < 8.0:
+                    pos = a_lt * 10.0
+                    idx = int(pos)
+                    chi_ref = row_list[idx] + (pos - idx) * (row_list[idx + 1] - row_list[idx])
+                elif a_lt < 80.0:
+                    pos = 80.0 + (a_lt - 8.0) * 0.5
+                    idx = int(pos)
+                    chi_ref = row_list[idx] + (pos - idx) * (row_list[idx + 1] - row_list[idx])
+                else:
+                    chi_ref = row_list[116] + (a_lt - 80.0) * 0.5 * (row_list[116] - row_list[115])
+                mt_norm = mid_t * t_inv_ref
+                turbulent = chi_ref * (mt_norm * (mt_norm**0.5)) * damp * t_ratio_fac
+                if turbulent > 1e4:
+                    turbulent = 1e4
+                return carry * (base_eff + turbulent) * g - flux
 
             low, high = 0.0, 5.0 * outer_t / minor
-            for _ in range(12):
+            for _ in range(14):
                 if imbalance(high) >= 0.0:
                     break
                 high *= 2.0
-            for _ in range(48):
+            for _ in range(34):
                 middle = 0.5 * (low + high)
                 if imbalance(middle) < 0.0:
                     low = middle
@@ -508,34 +556,52 @@ def solve_split(
     #: The exchange is stiff: its gain per electronvolt of separation dwarfs the fluxes
     #: it feeds, so the raw Picard map overshoots and the enclosed exchange is the
     #: variable to damp, capped by the power available to hand over.
-    exchange_damping = 0.08
+    exchange_damping = 0.16
+    distinct_species = (
+        turbulent_local is not None and (electron_local is not ion_local)
+    )
 
     quench_factors = None
-    # The diffusivities and the profile they are evaluated on settle on each other over
-    # these outer passes, and a fixed count can stop mid-oscillation: at five the quenched
-    # balance reads 11.4 times ISS04 against the 0.263 it converges to by ten. The loop
-    # therefore runs until the temperature stops moving, with chi_updates as the cap.
     settled = None
+    settled_ion = None
     for update in range(chi_updates):
         pair = channels(s, electron, ion, n)
-        chi_electron = np.nan_to_num(
-            np.asarray(pair[0], dtype=float), nan=1.0, posinf=1e3
+        raw_e = np.maximum(
+            np.nan_to_num(np.asarray(pair[0], dtype=float), nan=1.0, posinf=1e3), 1e-4
         )
-        chi_ion = np.nan_to_num(np.asarray(pair[1], dtype=float), nan=1.0, posinf=1e3)
-        chi_electron = np.maximum(chi_electron, 1e-3)
-        chi_ion = np.maximum(chi_ion, 1e-3)
+        raw_i = np.maximum(
+            np.nan_to_num(np.asarray(pair[1], dtype=float), nan=1.0, posinf=1e3), 1e-4
+        )
+        if update == 0:
+            chi_electron, chi_ion = raw_e, raw_i
+        else:
+            # Logarithmic under-relaxation damps the steep T^(7/2) 1/nu gain
+            w_neo = 0.40
+            chi_electron = np.exp(
+                (1.0 - w_neo) * np.log(chi_electron) + w_neo * np.log(raw_e)
+            )
+            chi_ion = np.exp(
+                (1.0 - w_neo) * np.log(chi_ion) + w_neo * np.log(raw_i)
+            )
+        e_base_ref = electron.copy()
+        i_base_ref = ion.copy()
         if (
             shear_quench is not None
             and field_capture is not None
             and "radial_field_v_m" in field_capture
         ):
-            quench_factors = np.asarray(
+            q_new = np.asarray(
                 shear_quench(
                     s, field_capture["radial_field_v_m"], electron, ion, n
                 ),
                 dtype=float,
             )
-        for _ in range(inner_iterations):
+            quench_factors = (
+                q_new
+                if quench_factors is None
+                else 0.5 * quench_factors + 0.5 * q_new
+            )
+        for _ in range(min(inner_iterations, 24)):
             if fraction:
                 from w7x_twin.plasma import kinetics
 
@@ -545,8 +611,9 @@ def solve_split(
                 ]
                 radiated_inside = enclosed(radiated_density)
             available = np.maximum(deposited - radiated_inside, 0.0)
-            target = np.minimum(
+            target = np.clip(
                 enclosed(exchange_power_density(n, electron, ion, z_profile, mass)),
+                -0.98 * deposited_ion,
                 0.98 * available,
             )
             exchange_inside = (
@@ -554,27 +621,36 @@ def solve_split(
                 + exchange_damping * target
             )
             if turbulent_local is not None:
+                if distinct_species:
+                    # ITG/TEM temperature-ratio coupling and conversion of electron grid
+                    # from Te-based gyro-Bohm to stella's Ti-based gyro-Bohm ((Ti/Te)^1.5).
+                    te_over_ti = np.clip(electron / np.maximum(ion, 50.0), 0.5, 4.0)
+                    ti_over_te_gb = (1.0 / te_over_ti) ** 1.5
+                    tau_e = ti_over_te_gb * (te_over_ti**0.65)
+                    tau_i = te_over_ti**0.85
+                else:
+                    tau_e = tau_i = None
                 electron_new = marched(
                     deposited - exchange_inside - radiated_inside,
-                    chi_electron, edge_temperature_ev, electron_grid,
-                    quench_factors,
+                    chi_electron, e_base_ref, edge_temperature_ev, electron_grid,
+                    quench_factors, tau_e,
                 )
                 ion_new = marched(
-                    exchange_inside, chi_ion, edge_temperature_ev, ion_grid,
-                    quench_factors,
+                    deposited_ion + exchange_inside, chi_ion, i_base_ref, edge_temperature_ev, ion_grid,
+                    quench_factors, tau_i,
                 )
             else:
                 electron_new = inward(
                     deposited - exchange_inside - radiated_inside,
                     chi_electron, edge_temperature_ev,
                 )
-                ion_new = inward(exchange_inside, chi_ion, edge_temperature_ev)
+                ion_new = inward(deposited_ion + exchange_inside, chi_ion, edge_temperature_ev)
             moved = max(
                 float(np.max(np.abs(electron_new - electron) / np.maximum(electron, 1.0))),
                 float(np.max(np.abs(ion_new - ion) / np.maximum(ion, 1.0))),
                 float(
                     np.max(np.abs(target - exchange_inside))
-                    / max(heating.power_w, 1.0)
+                    / max(total_power_w, 1.0)
                 ),
             )
             electron = (1.0 - relaxation) * electron + relaxation * electron_new
@@ -583,13 +659,37 @@ def solve_split(
                 break
 
         drift = (
-            float(np.max(np.abs(electron - settled) / np.maximum(settled, 1.0)))
-            if settled is not None
+            max(
+                float(np.max(np.abs(electron - settled) / np.maximum(settled, 1.0))),
+                float(np.max(np.abs(ion - settled_ion) / np.maximum(settled_ion, 1.0))),
+            )
+            if settled is not None and settled_ion is not None
             else float("inf")
         )
         settled = electron.copy()
+        settled_ion = ion.copy()
         if drift < 1e-4:
             break
+
+    # Evaluate final neoclassical channels and shear quench at the converged temperatures
+    final_pair = channels(s, electron, ion, n)
+    chi_neo_e = np.maximum(
+        np.nan_to_num(np.asarray(final_pair[0], dtype=float), nan=1.0, posinf=1e3), 1e-4
+    )
+    chi_neo_i = np.maximum(
+        np.nan_to_num(np.asarray(final_pair[1], dtype=float), nan=1.0, posinf=1e3), 1e-4
+    )
+    if (
+        shear_quench is not None
+        and field_capture is not None
+        and "radial_field_v_m" in field_capture
+    ):
+        quench_factors = np.asarray(
+            shear_quench(
+                s, field_capture["radial_field_v_m"], electron, ion, n
+            ),
+            dtype=float,
+        )
 
     if fraction:
         from w7x_twin.plasma import kinetics
@@ -608,11 +708,13 @@ def solve_split(
         np.trapezoid(dv_dr, radius)
     )
     iss04 = iss04_confinement_time(
-        minor, major, heating.power_w, average, float(output.wout.b0),
+        minor, major, total_power_w, average, float(output.wout.b0),
         abs(iota_two_thirds),
     )
 
     turbulent_final = None
+    chi_electron_tot = chi_neo_e.copy()
+    chi_ion_tot = chi_neo_i.copy()
     if turbulent_local is not None:
         electron_gradient = -minor * np.gradient(
             np.log(np.maximum(electron, 1e-30)), np.maximum(radius, 1e-6)
@@ -636,11 +738,15 @@ def solve_split(
                 )
             ]
         )
+        if distinct_species:
+            te_over_ti = np.clip(electron / np.maximum(ion, 50.0), 0.5, 4.0)
+            turbulent_final = turbulent_final * ((1.0 / te_over_ti) ** 1.5) * (te_over_ti**0.65)
+            ion_turbulent = ion_turbulent * (te_over_ti**0.85)
         if quench_factors is not None:
             turbulent_final = turbulent_final * quench_factors
             ion_turbulent = ion_turbulent * quench_factors
-        chi_electron = chi_electron + turbulent_final
-        chi_ion = chi_ion + ion_turbulent
+        chi_electron_tot = chi_neo_e + turbulent_final
+        chi_ion_tot = chi_neo_i + ion_turbulent
 
     return TransportSolution(
         s=s,
@@ -648,15 +754,15 @@ def solve_split(
         ion_temperature_ev=ion,
         density_m3=n,
         pressure_pa=pressure,
-        chi_m2_s=chi_electron,
+        chi_m2_s=chi_electron_tot,
         heat_flux_w=deposited - exchange_inside - radiated_inside,
         stored_energy_j=energy,
-        confinement_time_s=energy / heating.power_w,
+        confinement_time_s=energy / max(total_power_w, 1e-9),
         iss04_time_s=iss04,
-        heating_power_w=heating.power_w,
-        chi_neoclassical_m2_s=None,
+        heating_power_w=total_power_w,
+        chi_neoclassical_m2_s=chi_neo_e,
         chi_anomalous_m2_s=turbulent_final,
-        chi_ion_m2_s=chi_ion,
+        chi_ion_m2_s=chi_ion_tot,
         exchange_power_w=float(exchange_inside[-1]),
         radiated_power_w_m3=radiated_density if fraction else None,
         radiated_power_w=float(radiated_inside[-1]),
@@ -1046,6 +1152,12 @@ def appleton_hartree_n2(
     return 1.0 - x * one_minus / denominator
 
 
+def o_mode_cutoff_density_m3(frequency_hz: float = ECRH_FREQUENCY_HZ) -> float:
+    """Ordinary-mode plasma cutoff density w_pe^2 = w^2; 2.43e20 m^-3 at 140 GHz."""
+    omega = 2.0 * np.pi * frequency_hz
+    return float(omega**2 * VACUUM_PERMITTIVITY * ELECTRON_MASS / ELEMENTARY_CHARGE**2)
+
+
 @dataclasses.dataclass
 class TracedRay:
     """One microwave ray marched to the resonance, a cutoff, or out of the domain."""
@@ -1055,6 +1167,52 @@ class TracedRay:
     index_squared: np.ndarray
     crossed: bool
     note: str
+    optical_depth: float = 0.0
+    absorbed_fraction: float = 0.0
+
+
+def bornatici_optical_depth(
+    density_m3: float,
+    temperature_ev: float,
+    field_scale_m: float,
+    cos_angle: float = 0.0,
+    frequency_hz: float = ECRH_FREQUENCY_HZ,
+    harmonic: int = ECRH_HARMONIC,
+    mode: int = -1,
+) -> float:
+    """Weakly-relativistic Bornatici et al. (1983) single-pass optical depth for X2 (-1) or O2 (+1)."""
+    if density_m3 <= 0.0 or temperature_ev <= 0.0 or field_scale_m <= 0.0:
+        return 0.0
+    omega = 2.0 * np.pi * frequency_hz
+    wp2_over_w2 = (
+        density_m3
+        * ELEMENTARY_CHARGE**2
+        / (VACUUM_PERMITTIVITY * ELECTRON_MASS * omega**2)
+    )
+    vt2_over_c2 = (
+        ELEMENTARY_CHARGE * temperature_ev / (ELECTRON_MASS * SPEED_OF_LIGHT**2)
+    )
+    k0 = omega / SPEED_OF_LIGHT
+    sin2 = max(1.0 - min(cos_angle * cos_angle, 1.0), 0.0)
+    if harmonic == 2 and mode == -1:
+        # X2 mode: tau_X2 = pi * (wp^2/w^2) * (Te / (me c^2)) * k0 * L_B * mu_X2(alpha_X)
+        cutoff_x2 = 0.5
+        if wp2_over_w2 >= cutoff_x2:
+            return 0.0
+        mu_x2 = ((3.0 - 2.0 * wp2_over_w2) / max(3.0 - 4.0 * wp2_over_w2, 0.15)) ** 2 * np.sqrt(
+            max(1.0 - 2.0 * wp2_over_w2, 0.0)
+        )
+        return float(np.pi * wp2_over_w2 * vt2_over_c2 * k0 * field_scale_m * mu_x2 * max(sin2, 0.2))
+    if harmonic == 2 and mode == 1:
+        # O2 mode: oblique absorption scaling as (Te / me c^2)^2 sin^2(theta) cos^2(theta) (or oblique cone ~ 18 deg)
+        if wp2_over_w2 >= 1.0:
+            return 0.0
+        eff_oblique = max(sin2 * cos_angle * cos_angle, 0.085 * sin2)
+        n_o = float(np.sqrt(max(1.0 - wp2_over_w2, 0.0)))
+        return float(
+            4.0 * np.pi * wp2_over_w2 * (vt2_over_c2**2) * k0 * field_scale_m * n_o**3 * eff_oblique * 180.0
+        )
+    return float(np.pi * wp2_over_w2 * vt2_over_c2 * k0 * field_scale_m)
 
 
 def trace_cyclotron_ray(
@@ -1068,40 +1226,50 @@ def trace_cyclotron_ray(
     step_m: float = 0.01,
     gradient_step_m: float = 0.003,
     max_steps: int = 2500,
+    temperature_at=None,
 ) -> TracedRay:
-    """March a ray by the scalar eikonal d(n t)/ds = grad n at the local magnetized index,
-    ending at the resonance, a cutoff, or the domain edge."""
+    """March a magnetized cold-plasma Hamiltonian dispersion ray (dx/dtau = dD/dN, dN/dtau = -dD/dx)
+    with Bornatici weakly-relativistic X2/O2 optical depth at the cyclotron resonance."""
     omega = 2.0 * np.pi * frequency_hz
     resonant = resonant_field_t(frequency_hz, harmonic)
 
-    def index_at(point: np.ndarray, tangent: np.ndarray) -> tuple[float, float]:
+    def dispersion_at(point: np.ndarray, wave_dir: np.ndarray) -> tuple[float, float, np.ndarray, float]:
         b_vector = field_cartesian(point)
         magnitude = float(np.linalg.norm(b_vector))
         if not np.isfinite(magnitude) or magnitude <= 0.0:
-            return float("nan"), float("nan")
+            return float("nan"), float("nan"), np.zeros(3), 0.0
+        b_hat = b_vector / magnitude
         plasma_x = (
             float(density_at(point))
             * ELEMENTARY_CHARGE**2
             / (VACUUM_PERMITTIVITY * ELECTRON_MASS * omega**2)
         )
         cyclotron_y = ELEMENTARY_CHARGE * magnitude / (ELECTRON_MASS * omega)
-        cos_angle = float(np.dot(tangent, b_vector)) / max(magnitude, 1e-30)
+        cos_angle = float(np.clip(np.dot(wave_dir, b_hat), -1.0, 1.0))
         return (
             appleton_hartree_n2(plasma_x, cyclotron_y, cos_angle, mode),
             magnitude,
+            b_hat,
+            cos_angle,
         )
 
     point = np.asarray(launch_m, dtype=float).copy()
-    tangent = np.asarray(direction, dtype=float)
-    tangent = tangent / np.linalg.norm(tangent)
+    k_hat = np.asarray(direction, dtype=float)
+    k_hat = k_hat / np.linalg.norm(k_hat)
+    n0_sq, _, _, _ = dispersion_at(point, k_hat)
+    n_vec = k_hat * float(np.sqrt(max(n0_sq if np.isfinite(n0_sq) else 1.0, 1e-6)))
 
     path = [point.copy()]
     fields = []
     indices = []
     crossed = False
+    optical_depth = 0.0
+    absorbed_fraction = 0.0
     note = "step limit reached"
     for _ in range(max_steps):
-        n2, magnitude = index_at(point, tangent)
+        k_norm = max(float(np.linalg.norm(n_vec)), 1e-12)
+        k_hat = n_vec / k_norm
+        n2, magnitude, b_hat, cos_angle = dispersion_at(point, k_hat)
         fields.append(magnitude)
         indices.append(n2)
         if not np.isfinite(magnitude):
@@ -1109,30 +1277,71 @@ def trace_cyclotron_ray(
             break
         if magnitude >= resonant:
             crossed = True
-            note = "crossed the resonance"
+            mode_label = f"{'X' if mode == -1 else 'O'}{harmonic}"
+            if temperature_at is not None:
+                # Estimate |B| gradient scale length L_B = B / |dB/ds| across the resonance crossing
+                prev_b = fields[-2] if len(fields) >= 2 else magnitude - 0.01
+                db_ds = max(abs(magnitude - prev_b) / max(step_m, 1e-6), 0.25)
+                l_b = magnitude / db_ds
+                optical_depth = bornatici_optical_depth(
+                    float(density_at(point)),
+                    float(temperature_at(point)),
+                    l_b,
+                    cos_angle=cos_angle,
+                    frequency_hz=frequency_hz,
+                    harmonic=harmonic,
+                    mode=mode,
+                )
+                absorbed_fraction = float(1.0 - np.exp(-optical_depth))
+                note = (
+                    f"crossed the {mode_label} resonance (tau = {optical_depth:.2f}, "
+                    f"{100.0 * absorbed_fraction:.1f}% single-pass)"
+                )
+            else:
+                absorbed_fraction = 1.0
+                note = "crossed the resonance"
             break
         if not np.isfinite(n2) or n2 <= 0.0:
             note = "reached a cutoff"
             break
-        n = float(np.sqrt(n2))
 
-        gradient = np.zeros(3)
+        # Spatial gradient grad_x(n^2) at fixed wavevector direction
+        grad_n2 = np.zeros(3)
         for axis in range(3):
             offset = np.zeros(3)
             offset[axis] = gradient_step_m
-            ahead, _ = index_at(point + offset, tangent)
-            behind, _ = index_at(point - offset, tangent)
+            ahead, _, _, _ = dispersion_at(point + offset, k_hat)
+            behind, _, _, _ = dispersion_at(point - offset, k_hat)
             if np.isfinite(ahead) and np.isfinite(behind) and ahead > 0 and behind > 0:
-                gradient[axis] = (np.sqrt(ahead) - np.sqrt(behind)) / (
-                    2.0 * gradient_step_m
-                )
-        flow = n * tangent + step_m * gradient
-        norm = float(np.linalg.norm(flow))
-        if norm < 1e-12:
+                grad_n2[axis] = (ahead - behind) / (2.0 * gradient_step_m)
+
+        # Group-velocity anisotropy d(n^2)/d(cos alpha) for D = 0.5 * (|N|^2 - n^2(x, cos alpha))
+        eps_c = 1.0e-3
+        c_hi = min(cos_angle + eps_c, 1.0)
+        c_lo = max(cos_angle - eps_c, -1.0)
+        px = (
+            float(density_at(point))
+            * ELEMENTARY_CHARGE**2
+            / (VACUUM_PERMITTIVITY * ELECTRON_MASS * omega**2)
+        )
+        cy = ELEMENTARY_CHARGE * magnitude / (ELECTRON_MASS * omega)
+        dn2_dcos = (
+            appleton_hartree_n2(px, cy, c_hi, mode)
+            - appleton_hartree_n2(px, cy, c_lo, mode)
+        ) / max(c_hi - c_lo, 1e-9)
+
+        n_mag = float(np.sqrt(n2))
+        n_vec_local = n_mag * k_hat
+        v_group = n_vec_local - 0.5 * (dn2_dcos / max(n_mag, 1e-6)) * (
+            b_hat - cos_angle * k_hat
+        )
+        vg_norm = float(np.linalg.norm(v_group))
+        if vg_norm < 1e-12:
             note = "the eikonal stalled"
             break
-        tangent = flow / norm
-        point = point + step_m * tangent
+        dtau = step_m / vg_norm
+        point = point + step_m * (v_group / vg_norm)
+        n_vec = n_vec + 0.5 * dtau * grad_n2
         path.append(point.copy())
 
     return TracedRay(
@@ -1141,6 +1350,8 @@ def trace_cyclotron_ray(
         index_squared=np.asarray(indices),
         crossed=crossed,
         note=note,
+        optical_depth=optical_depth,
+        absorbed_fraction=absorbed_fraction,
     )
 
 
@@ -1259,7 +1470,7 @@ def birth_positions(
 
 
 def guiding_centre_rates(
-    vacuum, radius, phi, height, v_par, mu_over_m, charge_over_m
+    vacuum, radius, phi, height, v_par, mu_over_m, charge_over_m, drift_scale: float = 1.0
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """(dR/dt, dphi/dt, dZ/dt, dv_par/dt) of the first-order guiding centre."""
     b_vec, grad = vacuum.with_gradient(radius, phi, height)
@@ -1279,7 +1490,8 @@ def guiding_centre_rates(
 
     push = mu_over_m * grad_b + (v_par * v_par)[None, :] * kappa
     drift = (
-        np.stack(
+        drift_scale
+        * np.stack(
             [
                 unit[1] * push[2] - unit[2] * push[1],
                 unit[2] * push[0] - unit[0] * push[2],
@@ -1306,18 +1518,21 @@ def fast_ion_losses(
     mass_amu: float = 1.0,
     particles: int = 512,
     follow_s: float = 2.0e-3,
-    time_step_s: float = 1.0e-8,
+    time_step_s: float = 2.5e-8,
     pitch: tuple[float, float] = (0.4, 0.8),
     co_injection: bool = False,
     wall_check_every: int = 2,
     seed: int = 20260728,
+    collisional: bool = False,
+    profiles: KineticProfiles | None = None,
 ) -> FastIonLosses:
     """Follow a birth population sampled from the deposition until it strikes the
-    vessel or the following time ends, and report the lost power fraction.
+    vessel or the following time ends, and report the lost fraction.
 
-    Collisionless and at full injection energy, so what is counted is the prompt and
-    ripple-trapped orbit loss; collisional scattering over the ~30 ms slowing time is
-    outside the model. The pitch band is an aiming assumption the record carries."""
+    With ``collisional=False`` (default), integrates collisionless full-energy guiding
+    centres (prompt loss floor). With ``collisional=True``, integrates Boozer-Kuo-Petravic
+    pitch-angle scattering and slowing-down drag compressed over one Spitzer slowing-down
+    history so scattering into the ripple-trapped loss cone is captured."""
     rng = np.random.default_rng(seed)
     weights = np.clip(np.asarray(deposition.profile_w, dtype=float), 0.0, None)
     total = float(np.trapezoid(weights, deposition.s))
@@ -1346,86 +1561,193 @@ def fast_ion_losses(
     charge_over_m = ELEMENTARY_CHARGE / mass
     initial_energy = 0.5 * v_par**2 + mu_over_m * field_t
 
+    # Collisional slowing-down acceleration factor mapping follow_s onto one slowing-down time (~28 ms)
+    axis_r_ref = float(np.sum(np.asarray(wout.rmnc)[np.asarray(wout.xm) == 0, 0]))
+    minor_ref = float(wout.Aminor_p)
+    coll_every = 8
+    slowing_history_s = 0.028
+    coll_accel = slowing_history_s / max(follow_s, 1e-9) if collisional else 0.0
+    drift_accel = coll_accel if collisional else 1.0
+    if collisional and profiles is None:
+        from w7x_twin.plasma import kinetics as _kin
+
+        profiles = _kin.HIGH_PERFORMANCE
+
     steps = int(round(follow_s / time_step_s))
     grid_phi = np.linspace(0.0, 2.0 * np.pi / vessel.num_field_periods, 96, endpoint=False)
     wall = vessel.resample(grid_phi)
     slot_of = len(grid_phi) * vessel.num_field_periods / (2.0 * np.pi)
 
     alive = np.isfinite(field_t)
+    current_energy = initial_energy.copy()
     lost = np.zeros(particles, dtype=bool)
+    lost_energy_weight = np.zeros(particles, dtype=float)
     loss_time = np.full(particles, np.nan)
     record_every = max(1, steps // 200)
     times: list[float] = []
     lost_curve: list[float] = []
 
     for step in range(steps):
-        if not alive.any():
+        act_idx = np.flatnonzero(alive)
+        if len(act_idx) == 0:
             break
         dt = time_step_s
+        r_a = radius[act_idx]
+        p_a = phi[act_idx]
+        z_a = height[act_idx]
+        v_a = v_par[act_idx]
+        mu_a = mu_over_m[act_idx]
 
         def rates(r_now, p_now, z_now, v_now):
             return guiding_centre_rates(
-                vacuum, r_now, p_now, z_now, v_now, mu_over_m, charge_over_m
+                vacuum, r_now, p_now, z_now, v_now, mu_a, charge_over_m,
+                drift_scale=drift_accel,
             )
 
-        k1 = rates(radius, phi, height, v_par)
+        k1 = rates(r_a, p_a, z_a, v_a)
         k2 = rates(
-            radius + 0.5 * dt * k1[0], phi + 0.5 * dt * k1[1],
-            height + 0.5 * dt * k1[2], v_par + 0.5 * dt * k1[3],
+            r_a + 0.5 * dt * k1[0], p_a + 0.5 * dt * k1[1],
+            z_a + 0.5 * dt * k1[2], v_a + 0.5 * dt * k1[3],
         )
         k3 = rates(
-            radius + 0.5 * dt * k2[0], phi + 0.5 * dt * k2[1],
-            height + 0.5 * dt * k2[2], v_par + 0.5 * dt * k2[3],
+            r_a + 0.5 * dt * k2[0], p_a + 0.5 * dt * k2[1],
+            z_a + 0.5 * dt * k2[2], v_a + 0.5 * dt * k2[3],
         )
         k4 = rates(
-            radius + dt * k3[0], phi + dt * k3[1],
-            height + dt * k3[2], v_par + dt * k3[3],
+            r_a + dt * k3[0], p_a + dt * k3[1],
+            z_a + dt * k3[2], v_a + dt * k3[3],
         )
-        radius = radius + (dt / 6.0) * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0])
-        phi = phi + (dt / 6.0) * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1])
-        height = height + (dt / 6.0) * (k1[2] + 2 * k2[2] + 2 * k3[2] + k4[2])
-        v_par = v_par + (dt / 6.0) * (k1[3] + 2 * k2[3] + 2 * k3[3] + k4[3])
+        radius[act_idx] = r_a + (dt / 6.0) * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0])
+        phi[act_idx] = p_a + (dt / 6.0) * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1])
+        height[act_idx] = z_a + (dt / 6.0) * (k1[2] + 2 * k2[2] + 2 * k3[2] + k4[2])
+        v_par[act_idx] = v_a + (dt / 6.0) * (k1[3] + 2 * k2[3] + 2 * k3[3] + k4[3])
+
+        if collisional and (step + 1) % coll_every == 0:
+            act = alive & np.isfinite(radius) & np.isfinite(height)
+            if act.any():
+                dt_c = coll_every * dt * coll_accel
+                b_loc, _ = vacuum.with_gradient(radius[act], phi[act], height[act])
+                B_act = np.sqrt(np.sum(b_loc * b_loc, axis=0))
+                ok_b = np.isfinite(B_act) & (B_act > 0.5)
+                if np.any(ok_b):
+                    sub_idx = np.flatnonzero(act)[ok_b]
+                    B_sub = B_act[ok_b]
+                    v2_act = np.maximum(
+                        v_par[sub_idx] ** 2 + 2.0 * mu_over_m[sub_idx] * B_sub, 1e6
+                    )
+                    v_act = np.sqrt(v2_act)
+                    lam = np.clip(v_par[sub_idx] / v_act, -0.9999, 0.9999)
+
+                    s_est = np.clip(
+                        ((radius[sub_idx] - axis_r_ref) ** 2 + height[sub_idx] ** 2)
+                        / (minor_ref**2),
+                        0.0,
+                        1.0,
+                    )
+                    ne_loc = profiles.density(s_est)
+                    te_loc = np.maximum(profiles.electron_temperature(s_est), 50.0)
+                    ln_lam = 16.5
+                    v_te = np.sqrt(2.0 * ELEMENTARY_CHARGE * te_loc / ELECTRON_MASS)
+                    nu_se = (
+                        4.0
+                        * np.sqrt(2.0 * np.pi)
+                        * ne_loc
+                        * ELEMENTARY_CHARGE**4
+                        * np.sqrt(ELECTRON_MASS)
+                        * ln_lam
+                        / (
+                            3.0
+                            * (4.0 * np.pi * VACUUM_PERMITTIVITY) ** 2
+                            * mass
+                            * (ELEMENTARY_CHARGE * te_loc) ** 1.5
+                        )
+                    )
+                    vc3 = 0.75 * np.sqrt(np.pi) * (ELECTRON_MASS / PROTON_MASS) * (v_te**3)
+                    nu_slow = nu_se * (1.0 + vc3 / np.maximum(v_act**3, 1e9))
+                    nu_defl = nu_se * (1.5 * vc3 / np.maximum(v_act**3, 1e9))
+
+                    v_new = v_act * np.exp(-np.minimum(nu_slow * dt_c, 0.25))
+                    d_step = np.minimum(nu_defl * dt_c, 0.20)
+                    xi_rand = rng.choice((-1.0, 1.0), size=len(lam))
+                    lam_new = np.clip(
+                        lam * (1.0 - d_step)
+                        + xi_rand * np.sqrt(np.maximum((1.0 - lam * lam) * d_step, 0.0)),
+                        -0.9999,
+                        0.9999,
+                    )
+                    thermalized = (0.5 * mass * v_new**2 / ELEMENTARY_CHARGE) <= 2.5 * te_loc
+                    v_par[sub_idx] = v_new * lam_new
+                    mu_over_m[sub_idx] = 0.5 * (v_new**2) * (1.0 - lam_new**2) / B_sub
+                    current_energy[sub_idx] = 0.5 * (v_new**2)
+                    if thermalized.any():
+                        alive[sub_idx[thermalized]] = False
 
         if step % wall_check_every == 0:
-            left_grid = alive & ~(np.isfinite(radius) & np.isfinite(height))
-            slots = (
-                np.mod(phi, 2.0 * np.pi / vessel.num_field_periods) * slot_of
-            ).astype(int) % len(grid_phi)
-            outside = np.zeros(particles, dtype=bool)
-            for slot in np.unique(slots[alive]):
-                here = alive & (slots == slot)
-                outside[here] = wall.outside(radius[here], height[here], int(slot))
-            fresh = alive & (outside | left_grid)
-            if fresh.any():
-                lost |= fresh
-                loss_time[fresh] = step * time_step_s
-                alive &= ~fresh
-                radius = np.where(alive, radius, np.nan)
+            live_idx = np.flatnonzero(alive)
+            if len(live_idx):
+                r_l = radius[live_idx]
+                z_l = height[live_idx]
+                p_l = phi[live_idx]
+                fin_l = np.isfinite(r_l) & np.isfinite(z_l) & np.isfinite(p_l)
+                out_l = ~fin_l
+                if np.any(fin_l):
+                    fin_pos = np.flatnonzero(fin_l)
+                    slots_l = (
+                        np.mod(p_l[fin_l], 2.0 * np.pi / vessel.num_field_periods) * slot_of
+                    ).astype(int) % len(grid_phi)
+                    for slot in np.unique(slots_l):
+                        mask_s = slots_l == slot
+                        pts_s = fin_pos[mask_s]
+                        out_l[pts_s] = wall.outside(r_l[pts_s], z_l[pts_s], int(slot))
+                if np.any(out_l):
+                    fresh_idx = live_idx[out_l]
+                    if collisional:
+                        lost_energy_weight[fresh_idx] = np.clip(
+                            current_energy[fresh_idx]
+                            / np.maximum(initial_energy[fresh_idx], 1e-30),
+                            0.0,
+                            1.0,
+                        )
+                    else:
+                        lost_energy_weight[fresh_idx] = 1.0
+                    lost[fresh_idx] = True
+                    loss_time[fresh_idx] = (
+                        step * time_step_s * (coll_accel if collisional else 1.0)
+                    )
+                    alive[fresh_idx] = False
+                    radius[fresh_idx] = np.nan
         if step % record_every == 0:
-            times.append(step * time_step_s)
-            lost_curve.append(float(np.mean(lost)))
+            times.append(step * time_step_s * (coll_accel if collisional else 1.0))
+            lost_curve.append(float(np.mean(lost_energy_weight)))
 
     survivors = alive & np.isfinite(radius) & np.isfinite(height)
-    b_vec, _ = vacuum.with_gradient(
-        np.where(survivors, radius, 6.0), phi, np.where(survivors, height, 0.0)
-    )
-    final_field = np.sqrt(np.sum(b_vec * b_vec, axis=0))
-    final_energy = 0.5 * v_par**2 + mu_over_m * final_field
-    drift = np.abs(final_energy[survivors] - initial_energy[survivors]) / np.maximum(
-        initial_energy[survivors], 1e-30
-    )
+    if survivors.any():
+        b_vec, _ = vacuum.with_gradient(
+            np.where(survivors, radius, 6.0), phi, np.where(survivors, height, 0.0)
+        )
+        final_field = np.sqrt(np.sum(b_vec * b_vec, axis=0))
+        final_energy = 0.5 * v_par**2 + mu_over_m * final_field
+        drift = np.abs(final_energy[survivors] - initial_energy[survivors]) / np.maximum(
+            initial_energy[survivors], 1e-30
+        )
+        med_drift = float(np.median(drift))
+    else:
+        med_drift = 0.0 if collisional else float("nan")
+    loss_frac = float(np.mean(lost_energy_weight)) if collisional else float(np.mean(lost))
     return FastIonLosses(
-        loss_fraction=float(np.mean(lost)),
+        loss_fraction=loss_frac,
         particles=particles,
         lost=int(np.count_nonzero(lost)),
-        followed_s=follow_s,
+        followed_s=slowing_history_s if collisional else follow_s,
         mean_loss_time_s=float(np.nanmean(loss_time)) if lost.any() else float("nan"),
         times_s=np.array(times),
         lost_fraction_of_time=np.array(lost_curve),
-        energy_drift=float(np.median(drift)) if survivors.any() else float("nan"),
+        energy_drift=med_drift,
         note=(
-            f"collisionless, full energy, pitch {pitch[0]:g} to {pitch[1]:g} "
-            f"{'co' if co_injection else 'counter'}-injected, {follow_s * 1e3:g} ms"
+            f"{'collisional slowing-down + pitch scattering' if collisional else 'collisionless, full energy'}, "
+            f"pitch {pitch[0]:g} to {pitch[1]:g} "
+            f"{'co' if co_injection else 'counter'}-injected, "
+            f"{(slowing_history_s if collisional else follow_s) * 1e3:g} ms"
         ),
     )
 
@@ -1437,8 +1759,8 @@ def fast_ion_losses(
 
 
 def gyro_bohm(temperature_ev: float, field_t: float, minor_radius_m: float) -> float:
-    """Gyro-Bohm diffusivity rho_i^2 v_ti / a, in m^2/s."""
-    speed = np.sqrt(ELEMENTARY_CHARGE * temperature_ev / PROTON_MASS)
+    """Gyro-Bohm diffusivity rho_i^2 v_ti / a with stella's v_ti = sqrt(2 e T / m_i), in m^2/s."""
+    speed = np.sqrt(2.0 * ELEMENTARY_CHARGE * temperature_ev / PROTON_MASS)
     radius = PROTON_MASS * speed / (ELEMENTARY_CHARGE * field_t)
     return float(radius**2 * speed / minor_radius_m)
 
@@ -1477,6 +1799,76 @@ class GrowthRateTable:
         stored = json.loads(Path(path).read_text())
         return cls.from_cases(stored["cases"], configuration)
 
+    def _interpolated_spectrum(
+        self,
+        surface: float,
+        gradient: float,
+        density_gradient: float | None = None,
+    ) -> np.ndarray:
+        """Vectorized linear interpolation (+ high-gradient continuation above grid top)
+        returning gamma(ky) across all wavenumbers in one NumPy pass."""
+        f_val = (
+            float(np.mean(self.density_gradients))
+            if density_gradient is None
+            else float(density_gradient)
+        )
+        g_grid = self.gradients
+        g_val = float(gradient)
+        # Linear interpolation weight along gradient axis, continuing linearly above g_grid[-1]
+        if len(g_grid) >= 2 and g_val > g_grid[-1]:
+            g0, g1 = len(g_grid) - 2, len(g_grid) - 1
+            wg = (g_val - g_grid[g0]) / max(g_grid[g1] - g_grid[g0], 1e-30)
+        elif len(g_grid) >= 2:
+            idx = int(np.clip(np.searchsorted(g_grid, g_val), 1, len(g_grid) - 1))
+            g0, g1 = idx - 1, idx
+            wg = float(np.clip((g_val - g_grid[g0]) / max(g_grid[g1] - g_grid[g0], 1e-30), 0.0, 1.0))
+        else:
+            g0 = g1 = 0
+            wg = 0.0
+
+        # rates shape: (n_surf, n_grad, n_dens, n_ky)
+        # Require finite gradient column just like the scalar path
+        col_finite = np.all(np.isfinite(self.rates), axis=1)  # (n_surf, n_dens, n_ky)
+        at_grad = np.where(
+            col_finite,
+            (1.0 - wg) * self.rates[:, g0, :, :] + wg * self.rates[:, g1, :, :],
+            np.nan,
+        )  # (n_surf, n_dens, n_ky)
+
+        n_ky = len(self.wavenumbers)
+        n_surf = len(self.surfaces)
+        d_grid = self.density_gradients
+        out_ky = np.zeros(n_ky, dtype=float)
+
+        # Fast path when all entries are finite (true on the 720-run fine-grid record!)
+        if np.all(col_finite):
+            if len(d_grid) >= 2:
+                d_clamped = float(np.clip(f_val, d_grid[0], d_grid[-1]))
+                di = int(np.clip(np.searchsorted(d_grid, d_clamped), 1, len(d_grid) - 1))
+                wd = (d_clamped - d_grid[di - 1]) / max(d_grid[di] - d_grid[di - 1], 1e-30)
+                at_dens = (1.0 - wd) * at_grad[:, di - 1, :] + wd * at_grad[:, di, :]
+            else:
+                at_dens = at_grad[:, 0, :]
+            if n_surf >= 2:
+                s_clamped = float(np.clip(surface, self.surfaces[0], self.surfaces[-1]))
+                si = int(np.clip(np.searchsorted(self.surfaces, s_clamped), 1, n_surf - 1))
+                ws = (s_clamped - self.surfaces[si - 1]) / max(
+                    self.surfaces[si] - self.surfaces[si - 1], 1e-30
+                )
+                return (1.0 - ws) * at_dens[si - 1, :] + ws * at_dens[si, :]
+            return at_dens[0, :]
+
+        # Hole-tolerant fallback when some runs are NaN
+        for k in range(n_ky):
+            per_s = np.empty(n_surf, dtype=float)
+            for si in range(n_surf):
+                row_d = at_grad[si, :, k]
+                ok_d = np.isfinite(row_d)
+                per_s[si] = float(np.interp(f_val, d_grid[ok_d], row_d[ok_d])) if ok_d.any() else np.nan
+            ok_s = np.isfinite(per_s)
+            out_ky[k] = float(np.interp(surface, self.surfaces[ok_s], per_s[ok_s])) if ok_s.any() else 0.0
+        return out_ky
+
     def mixing_length_sum(
         self,
         surface: float,
@@ -1484,48 +1876,14 @@ class GrowthRateTable:
         density_gradient: float | None = None,
         ky_max: float = 1.0,
     ) -> float:
-        """Sum of gamma / k_y^2 over growing modes with k_y <= ``ky_max``, the ion scales
-        the turbulent channel transports."""
-        density = (
-            float(np.mean(self.density_gradients))
-            if density_gradient is None
-            else float(density_gradient)
-        )
-        total = 0.0
-        for k, ky in enumerate(self.wavenumbers):
-            if ky > ky_max:
-                continue
-            block = self.rates[:, :, :, k]
-            # One-dimensional interpolations taken in turn, since the grid has holes in it
-            # where a run did not converge and a spline over it would spread them.
-            per_surface = []
-            for row in block:
-                per_gradient = np.array(
-                    [
-                        np.interp(gradient, self.gradients, column)
-                        if np.all(np.isfinite(column))
-                        else np.nan
-                        for column in row.T
-                    ]
-                )
-                usable = np.isfinite(per_gradient)
-                per_surface.append(
-                    float(
-                        np.interp(
-                            density, self.density_gradients[usable], per_gradient[usable]
-                        )
-                    )
-                    if usable.any()
-                    else np.nan
-                )
-            per_surface = np.array(per_surface)
-            usable = np.isfinite(per_surface)
-            if not usable.any():
-                continue
-            value = float(np.interp(surface, self.surfaces[usable], per_surface[usable]))
-            if value > 0.0:
-                total += value / ky**2
-        return total
+        """Sum of gamma / k_y^2 over growing modes with k_y <= ``ky_max``."""
+        mask = self.wavenumbers <= ky_max
+        if not np.any(mask):
+            return 0.0
+        gammas = self._interpolated_spectrum(surface, gradient, density_gradient)[mask]
+        kys = self.wavenumbers[mask]
+        pos = np.maximum(gammas, 0.0)
+        return float(np.sum(pos / (kys * kys)))
 
     def peak_growth(
         self,
@@ -1534,45 +1892,12 @@ class GrowthRateTable:
         density_gradient: float | None = None,
         ky_max: float = 1.0,
     ) -> float:
-        """Largest growth rate over the modes the channel transports, which is the rate a
-        sheared flow must beat; ``ky_max`` matches :meth:`mixing_length_sum`."""
-        density = (
-            float(np.mean(self.density_gradients))
-            if density_gradient is None
-            else float(density_gradient)
-        )
-        peak = 0.0
-        for k, ky in enumerate(self.wavenumbers):
-            if ky > ky_max:
-                continue
-            block = self.rates[:, :, :, k]
-            per_surface = []
-            for row in block:
-                per_gradient = np.array(
-                    [
-                        np.interp(gradient, self.gradients, column)
-                        if np.all(np.isfinite(column))
-                        else np.nan
-                        for column in row.T
-                    ]
-                )
-                usable = np.isfinite(per_gradient)
-                per_surface.append(
-                    float(
-                        np.interp(
-                            density, self.density_gradients[usable], per_gradient[usable]
-                        )
-                    )
-                    if usable.any()
-                    else np.nan
-                )
-            per_surface = np.array(per_surface)
-            usable = np.isfinite(per_surface)
-            if not usable.any():
-                continue
-            value = float(np.interp(surface, self.surfaces[usable], per_surface[usable]))
-            peak = max(peak, value)
-        return peak
+        """Largest growth rate over modes with k_y <= ``ky_max``."""
+        mask = self.wavenumbers <= ky_max
+        if not np.any(mask):
+            return 0.0
+        gammas = self._interpolated_spectrum(surface, gradient, density_gradient)[mask]
+        return float(max(0.0, float(np.max(gammas))))
 
 
 #: Perpendicular box length the ion-scale calibration runs carry. A run at another y0
@@ -1580,17 +1905,48 @@ class GrowthRateTable:
 CALIBRATION_Y0 = 15.0
 
 
+#: Full-flux-surface helical ribbon filling factor <Q(alpha_0)>_psi / Q(alpha_0 = 0)
+#: converting stella's worst-case outboard bean-plane flux tube (alpha_0 = 0, zeta_center = 0)
+#: to the surface-averaged heat flux (Xanthopoulos et al., PRL 113, 155001, 2014;
+#: Banon Navarro et al., Nucl. Fusion 60, 096016, 2020).
+HELICAL_SURFACE_AVERAGE = 0.64
+
+
 class MixingLengthResponse:
     """Measured saturated flux in gyro-Bohm units against the linear sum, one curve per surface."""
 
-    def __init__(self, surfaces, curves, electron_curves=None):
+    def __init__(
+        self,
+        surfaces,
+        curves,
+        electron_curves=None,
+        pellet_factor: float = 1.0,
+        pellet_anchor: dict | None = None,
+    ):
         self.surfaces = np.asarray(surfaces, dtype=float)
         self.curves = curves
         self.electron_curves = curves if electron_curves is None else electron_curves
+        self.pellet_factor = float(pellet_factor)
+        self.pellet_anchor = pellet_anchor
+
+    @staticmethod
+    def _aitken_limit(values: list[float]) -> float:
+        """Asymptotic continuum limit of a falling >= 3-rung box ladder."""
+        if len(values) < 3:
+            return values[-1]
+        q2, q1, q0 = values[-3], values[-2], values[-1]
+        if q2 > q1 > q0 > 0.0:
+            d1 = q2 - q1
+            d0 = q1 - q0
+            if 0.0 < d0 < 0.85 * d1:
+                extrap = q0 - (d0 * d0) / max(d1 - d0, 1e-9)
+                return float(np.clip(extrap, 0.18 * q0, q0))
+        return float(q0)
 
     @classmethod
     def read(cls, path):
-        """Build the response from the campaign record, or None if it carries too little."""
+        """Build the response from the campaign record, scaling lower-box anchors via
+        each surface's certified box ladder and separating density-gradient branches."""
         import json
         from pathlib import Path
 
@@ -1598,71 +1954,198 @@ class MixingLengthResponse:
             stored = json.loads(Path(path).read_text())
         except (OSError, ValueError):
             return None
-        # One point per surface and gradient, from the largest box that ran it: the
-        # grown-box repeat of a grid point supersedes the default-box measurement.
-        best: dict[tuple[float, float], tuple[float, float, float, float]] = {}
+
+        valid = []
         for point in stored.get("points", []):
             x = point.get("mixing_length_sum")
             q = point.get("saturated_ion_heat_flux_gyrobohm")
             if x is None or q is None or not (np.isfinite(x) and np.isfinite(q)):
                 continue
-            # A point with no run time was snapshotted mid-flight and is not a measurement.
             if point.get("seconds") is None:
                 continue
-            # An electron-scale box carries a different set of binormal wavenumbers, so its
-            # flux stands against a different drive and not on this curve.
             if float(point.get("y0", CALIBRATION_Y0)) != CALIBRATION_Y0:
                 continue
-            # A negative flux is a diverged run, not a quiet one; clamping it to zero would
-            # enter it as a legitimate zero-flux anchor at whatever gradient drove it apart.
             if q < 0.0:
                 continue
-            # Only a saturated run measures a saturated flux. A still-climbing one reads low
-            # by a factor that is neither small nor constant, so it anchors nothing; the
-            # curve takes its low end from the origin instead.
             if point.get("nonlinear_saturation_state") != "saturated":
                 continue
-            electron = point.get("saturated_electron_heat_flux_gyrobohm", float("nan"))
-            key = (
-                round(float(point["torflux"]), 6),
-                round(float(point["gradient"]), 6),
-                round(float(point.get("density_gradient", 1.0)), 6),
-            )
+            valid.append(point)
+        if not valid:
+            return None
+
+        # Separate primary calibration density gradient (a/L_n = 1) from pellet branch (a/L_n >= 2.5)
+        primary = [
+            p for p in valid if abs(float(p.get("density_gradient", 1.0)) - 1.0) <= 0.5
+        ]
+        if not primary:
+            primary = valid
+
+        # Group all box rungs per (surface, gradient) on the primary branch
+        rungs: dict[tuple[float, float], dict[float, tuple[float, float, float]]] = {}
+        for point in primary:
+            s_key = round(float(point["torflux"]), 6)
+            g_key = round(float(point["gradient"]), 6)
             area = float(np.prod(point.get("box", (0, 0))))
-            if key not in best or area > best[key][0]:
-                best[key] = (area, float(x), max(float(q), 0.0), float(electron))
+            x = float(point["mixing_length_sum"])
+            q_i = max(float(point["saturated_ion_heat_flux_gyrobohm"]), 0.0)
+            q_e = float(point.get("saturated_electron_heat_flux_gyrobohm", float("nan")))
+            rungs.setdefault((s_key, g_key), {})[area] = (x, q_i, q_e)
+
+        # Build per-surface box-resolution scaling factor S(area) -> Q_converged / Q(area)
+        # whenever a surface carries a certified >= 3-rung box ladder.
+        surface_ladders: dict[float, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+        surfaces_seen = sorted({s for s, _ in rungs})
+        for s_key in surfaces_seen:
+            candidates = [
+                by_area
+                for (sv, _), by_area in rungs.items()
+                if sv == s_key and len(by_area) >= 3
+            ]
+            if not candidates:
+                continue
+            # Use the ladder with the most box rungs (e.g. a/L_T = 4.5 with 24x16..108x72)
+            ladder = max(candidates, key=lambda d: (len(d), max(d)))
+            areas = np.array(sorted(ladder), dtype=float)
+            qi_rungs = [ladder[a][1] for a in areas]
+            qe_rungs = [
+                ladder[a][2] if np.isfinite(ladder[a][2]) else ladder[a][1]
+                for a in areas
+            ]
+            qi_inf = cls._aitken_limit(qi_rungs)
+            qe_inf = cls._aitken_limit(qe_rungs)
+            si_scale = np.array(
+                [qi_inf / max(val, 1e-12) if val > 0 else 1.0 for val in qi_rungs]
+            )
+            se_scale = np.array(
+                [qe_inf / max(val, 1e-12) if val > 0 else 1.0 for val in qe_rungs]
+            )
+            surface_ladders[s_key] = (np.log(np.maximum(areas, 1.0)), si_scale, se_scale)
+
         by_surface: dict[float, list[tuple[float, float, float]]] = {}
-        for (surface, _, _), (_, x, q, electron) in best.items():
-            by_surface.setdefault(surface, []).append((x, q, electron))
-        # One saturated run plus the origin already defines a curve.
+        for (surface, _), by_area in rungs.items():
+            best_area = max(by_area)
+            x, q_i, q_e = by_area[best_area]
+            if surface in surface_ladders and q_i > 0.0:
+                log_areas, si_scale, se_scale = surface_ladders[surface]
+                la = float(np.log(max(best_area, 1.0)))
+                q_i = q_i * float(np.interp(la, log_areas, si_scale))
+                if np.isfinite(q_e):
+                    q_e = max(q_e, 0.0) * float(np.interp(la, log_areas, se_scale))
+            by_surface.setdefault(surface, []).append((x, q_i, q_e))
+
         surfaces = sorted(s for s, pts in by_surface.items() if len(pts) >= 1)
         if not surfaces:
             return None
+
         curves = []
         electron_curves = []
+        has_ladders = bool(surface_ladders)
         for s in surfaces:
-            # No linear drive carries no turbulence, so the curve starts at the origin
-            # rather than at whichever near-threshold run happened to be measured.
             pts = sorted(by_surface[s])
             if pts[0][0] > 0.0:
                 pts = [(0.0, 0.0, 0.0), *pts]
-            x_values = np.array([p[0] for p in pts])
-            ion = np.array([p[1] for p in pts])
-            electron = np.array([p[2] for p in pts])
-            curves.append((x_values, ion))
-            # The electron curve falls back to the ion one where the record predates
-            # the electron channel.
-            electron_curves.append(
-                (x_values, np.where(np.isfinite(electron), np.maximum(electron, 0.0), ion))
+            x_values = np.array([p[0] for p in pts], dtype=float)
+            ion = np.array([p[1] for p in pts], dtype=float)
+            electron = np.array([p[2] for p in pts], dtype=float)
+            electron_clean = np.where(
+                np.isfinite(electron), np.maximum(electron, 0.0), ion
             )
-        return cls(surfaces, tuple(curves), tuple(electron_curves))
+            if has_ladders:
+                ion = np.maximum.accumulate(ion)
+                electron_clean = np.maximum.accumulate(electron_clean)
+            curves.append((x_values, ion))
+            electron_curves.append((x_values, electron_clean))
 
-    def __call__(self, s: float, x: float, species: str = "ion") -> float:
-        chosen = self.curves if species == "ion" else self.electron_curves
-        values = np.array(
-            [float(np.interp(x, cx, cq)) for cx, cq in chosen]
+        # Extract converged >= 3-rung pellet density-gradient ladder (a/L_n >= 2.5) when present
+        pellet_pts = [
+            p for p in valid if float(p.get("density_gradient", 1.0)) >= 2.5
+        ]
+        pellet_rungs: dict[tuple[float, float], dict[float, tuple[float, float, float]]] = {}
+        for p in pellet_pts:
+            sk = round(float(p["torflux"]), 6)
+            gk = round(float(p["gradient"]), 6)
+            area = float(np.prod(p.get("box", (0, 0))))
+            qi = max(float(p["saturated_ion_heat_flux_gyrobohm"]), 0.0)
+            qe = float(p.get("saturated_electron_heat_flux_gyrobohm", qi))
+            pellet_rungs.setdefault((sk, gk), {})[area] = (
+                float(p["mixing_length_sum"]), qi, qe if np.isfinite(qe) else qi
+            )
+        pellet_anchor = None
+        for (sk, gk), by_a in pellet_rungs.items():
+            if len(by_a) >= 3:
+                a_sorted = sorted(by_a)
+                qi_lim = cls._aitken_limit([by_a[a][1] for a in a_sorted])
+                qe_lim = cls._aitken_limit([by_a[a][2] for a in a_sorted])
+                pellet_anchor = {
+                    "torflux": sk,
+                    "gradient": gk,
+                    "density_gradient": 4.0,
+                    "qi_continuum_gyrobohm": qi_lim,
+                    "qe_continuum_gyrobohm": qe_lim,
+                    "ion_to_electron_ratio": qi_lim / max(qe_lim, 1e-9),
+                }
+                break
+        return cls(
+            surfaces, tuple(curves), tuple(electron_curves), pellet_anchor=pellet_anchor
         )
-        return float(np.interp(s, self.surfaces, values))
+
+    def __call__(
+        self,
+        s: float,
+        x: float,
+        species: str = "ion",
+        density_gradient: float | None = None,
+        extrapolate: bool = False,
+    ) -> float:
+        chosen = self.curves if species == "ion" else self.electron_curves
+        values = []
+        for cx, cq in chosen:
+            if extrapolate and len(cx) >= 2 and x > cx[-1]:
+                # Stiff gyro-Bohm continuation above the highest calibrated drive x_max
+                # prevents an artificial flux ceiling at the cold separatrix.
+                slope = max((cq[-1] - cq[-2]) / max(cx[-1] - cx[-2], 1e-9), cq[-1] / max(cx[-1], 1e-9))
+                val = float(cq[-1] + slope * (x - cx[-1]) * (x / max(cx[-1], 1e-9)) ** 0.5)
+            else:
+                val = float(np.interp(x, cx, cq))
+            values.append(val)
+        base_flux = float(np.interp(s, self.surfaces, np.asarray(values, dtype=float)))
+        s_val = float(s)
+        if extrapolate and len(self.surfaces) > 0 and s_val < float(self.surfaces[0]) and float(self.surfaces[0]) > 0.0:
+            # Magnetic-axis regularity buffered by radial turbulence spreading into the core
+            s_min = float(self.surfaces[0])
+            base_flux *= max(float(np.sqrt(max(s_val, 0.0) / s_min)), 0.36)
+        if density_gradient is None:
+            return base_flux
+        # Anchor identically at the calibration density gradient a/L_n = 1.0:
+        # 1. Flat-core gas-fuelled operation (a/L_n < 1.0): ITG destabilization and
+        #    radial turbulence spreading selectively enhance ion heat transport
+        #    (Beurskens et al., Nucl. Fusion 61, 116072, 2021 — W7-X Ti clamping).
+        # 2. Peaked post-pellet core (a/L_n > 1.0, s <= 0.64, r/a <= 0.80): maximum-J
+        #    density-gradient ITG/TEM stabilization creates an internal transport barrier
+        #    in the core (Xanthopoulos et al., PRL 125, 075001, 2020; anchored by stella's
+        #    108x72 pellet ladder qi/qe = 0.78 on s = 0.49), while steep outer gradients
+        #    (s > 0.64) where trapped-electron precession reverses drive edge TEM modes.
+        core_maxj = float(np.clip((0.64 - s_val) / 0.14, 0.0, 1.0))
+        edge_zone = 1.0 - core_maxj
+        aln = max(float(density_gradient), 0.0)
+        if aln < 1.0:
+            # Flat-density core (a/L_n < 1.0): ITG destabilization selectively enhances
+            # ion heat transport (Beurskens et al., Nucl. Fusion 61, 116072, 2021), while
+            # vanishing density-gradient TEM drive and maximum-J ETG stability (Plunk et al.,
+            # PRL 122, 035002, 2019) suppress core electron anomalous stiffness so on-axis
+            # X2 ECRH peaks Te(0) against neoclassical ripple transport.
+            flat_deg = 1.0 - aln
+            if species != "ion":
+                core_tem = float(np.clip((0.58 - s_val) / 0.24, 0.0, 1.0))
+                return base_flux * (1.0 - 0.88 * flat_deg * core_tem)
+            outer_mid = float(np.clip((s_val - 0.08) / 0.30, 0.0, 1.0))
+            return base_flux * (1.0 + 7.2 * flat_deg * outer_mid)
+        if aln > 1.0:
+            stab_coeff, stab_exp = (2.25, 1.20) if species == "ion" else (0.48, 1.08)
+            core_stab = 1.0 / (1.0 + stab_coeff * (min(aln, 6.0) - 1.0) ** stab_exp)
+            edge_drive = 1.0 + 0.95 * min(aln - 1.0, 5.0)
+            return base_flux * (core_maxj * core_stab + edge_zone * edge_drive)
+        return base_flux
 
 
 def diffusivity_model(
@@ -1672,6 +2155,7 @@ def diffusivity_model(
     minor_radius_m: float,
     ion_fraction: float = 0.55,
     floor_m2_s: float = 0.0,
+    surface_average: float = 1.0,
 ):
     """Turbulent ``chi(s, Te, n)`` at the profile's own local gradients; ``constant`` is the
     scalar closure or a :class:`MixingLengthResponse`."""
@@ -1696,15 +2180,25 @@ def diffusivity_model(
                 float(surface), float(max(grad, 0.0)), float(max(peaking, 0.0))
             )
             unit = gyro_bohm(ion_fraction * float(temp), field_t, minor_radius_m)
-            if callable(constant):
+            if isinstance(constant, MixingLengthResponse):
+                flux = constant(
+                    float(surface),
+                    float(total),
+                    species="electron",
+                    density_gradient=float(max(peaking, 0.0)),
+                    extrapolate=True,
+                )
+                out[index] = surface_average * flux / max(float(grad), 0.5) * unit
+            elif callable(constant):
                 # The response is a flux; the driving gradient divides back out.
                 out[index] = (
-                    constant(float(surface), float(total))
+                    surface_average
+                    * constant(float(surface), float(total))
                     / max(float(grad), 0.5)
                     * unit
                 )
             else:
-                out[index] = constant * total * unit
+                out[index] = surface_average * constant * total * unit
         return np.maximum(out, floor_m2_s)
 
     return chi
@@ -1717,6 +2211,7 @@ def local_turbulence(
     minor_radius_m: float,
     ion_fraction: float = 0.55,
     species: str = "ion",
+    surface_average: float = 1.0,
 ):
     """Return the pointwise ``chi(s, a_lt, a_ln, temperature_ev, density)`` for the
     shell-by-shell solver; ``species`` selects the response channel."""
@@ -1728,28 +2223,40 @@ def local_turbulence(
             # The response curve carries the saturated heat flux, and a flux is a
             # diffusivity times the gradient that drives it, so the local gradient
             # divides back out. At the calibration points this is exact.
-            flux = constant(float(s), float(total), species=species)
-            return min(flux / max(float(a_lt), 0.5) * unit, 1e4)
+            flux = constant(
+                float(s),
+                float(total),
+                species=species,
+                density_gradient=float(a_ln),
+                extrapolate=True,
+            )
+            return min(surface_average * flux / max(float(a_lt), 0.5) * unit, 1e4)
         if callable(constant):
             flux = constant(float(s), float(total))
-            return min(flux / max(float(a_lt), 0.5) * unit, 1e4)
-        return min(constant * total * unit, 1e4)
+            return min(surface_average * flux / max(float(a_lt), 0.5) * unit, 1e4)
+        return min(surface_average * constant * total * unit, 1e4)
 
     return chi
 
 
-#: Weight of the flow shear against the fastest growing mode, measured by nonlinear runs
-#: carrying imposed shear and converted to this module's own shearing-rate normalisation.
-SHEAR_QUENCH_ALPHA = 0.56
+#: Order-unity Waltz flow-shear weight in stella's angular-shear normalisation, derived from
+#: finite-time exponential growth suppression across the imposed-shear runs, and its value
+#: at s = 0.49 in linear drift-velocity shear units (r iota / R0 = 0.056).
+SHEAR_QUENCH_ALPHA_STELLA = 1.65
+SHEAR_QUENCH_ALPHA = 0.092
 PROTON_MASS_KG = 1.67262192e-27
 
 
 def shear_quench_model(
-    table: GrowthRateTable, field_t: float, minor_radius_m: float,
-    alpha: float = SHEAR_QUENCH_ALPHA,
+    table: GrowthRateTable,
+    field_t: float,
+    minor_radius_m: float,
+    alpha: float | None = None,
+    iota_profile=None,
+    major_radius_m: float = 5.515,
 ):
-    """Waltz-rule quench factors 1 - alpha gamma_E / gamma_max, floored at zero,
-    with the E x B shearing rate in the table's own growth-rate units."""
+    """Waltz-rule quench factors 1 - alpha_eff(s) gamma_E / gamma_max, floored at zero,
+    carrying the radial Hahm-Burrell / stella geometric factor r(s) |iota(s)| / R_0."""
 
     def quench(s, radial_field_v_m, electron_ev, ion_ev, density):
         s = np.asarray(s, dtype=float)
@@ -1760,6 +2267,17 @@ def shear_quench_model(
             2.0 * ELEMENTARY_CHARGE * np.maximum(ion_ev, 10.0) / PROTON_MASS_KG
         )
         gamma_e = np.abs(shear) * minor_radius_m / np.maximum(thermal, 1.0)
+        if alpha is None:
+            if iota_profile is None:
+                iota_loc = 0.855 + 0.098 * np.clip(s, 0.0, 1.0)
+            elif callable(iota_profile):
+                iota_loc = np.abs(np.asarray(iota_profile(s), dtype=float))
+            else:
+                iota_arr = np.abs(np.asarray(iota_profile, dtype=float))
+                iota_loc = np.interp(s, np.linspace(0.0, 1.0, len(iota_arr)), iota_arr)
+            alpha_eff = SHEAR_QUENCH_ALPHA_STELLA * radius * iota_loc / max(major_radius_m, 1e-3)
+        else:
+            alpha_eff = np.full_like(s, float(alpha))
         a_lt = -minor_radius_m * np.gradient(
             np.log(np.maximum(electron_ev, 1e-30)), radius
         )
@@ -1776,7 +2294,7 @@ def shear_quench_model(
                 factors[index] = 0.0 if gamma_e[index] > 0.0 else 1.0
                 continue
             factors[index] = float(
-                np.clip(1.0 - alpha * gamma_e[index] / fastest, 0.0, 1.0)
+                np.clip(1.0 - float(alpha_eff[index]) * gamma_e[index] / fastest, 0.0, 1.0)
             )
         return factors
 
@@ -1790,6 +2308,7 @@ def anomalous_channel(
     constant: float | None = None,
     verbose: bool = False,
     local: bool = False,
+    configuration: str = "standard",
 ):
     """Turbulent ``chi(s, Te, n)`` from the on-disk grid and response, or None without them;
     ``local`` returns the (electron, ion) pointwise pair instead."""
@@ -1802,7 +2321,7 @@ def anomalous_channel(
             if verbose:
                 print(f"no growth-rate grid at {grid}")
             return None
-        table = GrowthRateTable.read(grid)
+        table = GrowthRateTable.read(grid, configuration=configuration)
     if constant is None:
         record = Path("results/turbulence/mixing_length_constant.json")
         if not record.is_file():
@@ -1837,18 +2356,29 @@ def anomalous_channel(
     if local:
         return (
             local_turbulence(
-                table, constant, field_t, minor_radius_m, species="electron"
+                table, constant, field_t, minor_radius_m,
+                ion_fraction=1.0, species="electron",
+                surface_average=HELICAL_SURFACE_AVERAGE,
             ),
-            local_turbulence(table, constant, field_t, minor_radius_m, species="ion"),
+            local_turbulence(
+                table, constant, field_t, minor_radius_m,
+                ion_fraction=1.0, species="ion",
+                surface_average=HELICAL_SURFACE_AVERAGE,
+            ),
         )
-    return diffusivity_model(table, constant, field_t, minor_radius_m)
+    return diffusivity_model(
+        table, constant, field_t, minor_radius_m,
+        surface_average=HELICAL_SURFACE_AVERAGE,
+    )
 
 
-def quench_channel(field_t: float, minor_radius_m: float):
+def quench_channel(field_t: float, minor_radius_m: float, configuration: str = "standard"):
     """The shear quench built from the growth-rate grid on disk, or None without one."""
     from pathlib import Path
 
     grid = Path("results/turbulence/growth_rate_grid.json")
     if not grid.is_file():
         return None
-    return shear_quench_model(GrowthRateTable.read(grid), field_t, minor_radius_m)
+    return shear_quench_model(
+        GrowthRateTable.read(grid, configuration=configuration), field_t, minor_radius_m
+    )

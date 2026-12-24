@@ -1,0 +1,50 @@
+{
+  "geometry": {
+    "geometry": "8238f093297b",
+    "epoch": "hhf",
+    "coils": "a1810c5f12e7",
+    "constructed": "77ab55b77de4",
+    "grid": "dbbc11b5c45b",
+    "template": "87594b3f5beb",
+    "vessel": "864272f7575e",
+    "components": "105f4d7749eb"
+  },
+  "vmec_calibrated_plant": {
+    "minor_radius_m": 0.4907361913444123,
+    "major_radius_m": 5.515361271124851,
+    "b0_t": 2.3600346821992972,
+    "volume_m3": 26.218019503068444,
+    "iota_two_thirds": 0.9087378024925817,
+    "iota_edge_vac": 0.9538348824063541,
+    "diota_dw_per_mj": -0.000371578469521862,
+    "diota_di_per_ka": -0.0021749713284332063,
+    "diota_dplanar_per_ka": -0.0086,
+    "dstrike_diota_m": 4.48,
+    "strike_ref_m": 0.799,
+    "interferometer_chord_m": 1.3,
+    "bootstrap_gain_ka_per_mj": 13.5,
+    "lr_time_at_2kev_s": 7.2,
+    "carbon_fraction": 0.018,
+    "ti_over_te": 0.68
+  },
+  "realtime_ekf_benchmark": {
+    "steps": 1000,
+    "dt_s": 0.01,
+    "latency_ms_per_step": 0.4389554399967892,
+    "max_realtime_rate_hz": 2278.135566578955,
+    "stored_energy_rmse_kj": 4.191260109294178,
+    "toroidal_current_rmse_a": 30.55281815416895,
+    "confinement_multiplier_rmse": 0.046926435247225215,
+    "median_nees_4dof": 1.411286738099721
+  },
+  "closed_loop_strike_control": {
+    "duration_s": 60.0,
+    "uncontrolled_excursion_mm": 118.1709476622057,
+    "controlled_excursion_mm": 1.8331383913513521,
+    "excursion_suppression_ratio": 64.4637351002684,
+    "peak_counter_eccd_ka": 12.698649263849239,
+    "peak_planar_trim_ka_per_turn": 0.08685363036690508,
+    "final_uncontrolled_current_ka": -12.284729719965759,
+    "final_controlled_current_ka": -0.1562303247338568
+  }
+}

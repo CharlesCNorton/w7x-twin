@@ -4,24 +4,41 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "w7x-twin"
-version = "0.1.0"
-description = "Free-boundary equilibrium and field-line model of the Wendelstein 7-X stellarator"
+version = "0.2.0"
+description = "Physics workbench and operational digital twin of the Wendelstein 7-X stellarator"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { file = "LICENSE" }
 # numpy 2.0 is the floor: the quadratures call np.trapezoid, which 1.x does not
-# provide. vmecpp and simsopt are pinned because the reported numbers are solver
-# output, and an unpinned solver makes them unreproducible.
+# provide. Platform-bound equilibrium extensions live under optional-dependencies
+# so record inspection, field-line tracing, native neoclassical/transport/SOL
+# physics, synthetic diagnostics, and tests install cleanly on every OS.
 dependencies = [
     "numpy>=2.0",
     "scipy>=1.13",
     "matplotlib>=3.8",
-    "vmecpp @ git+https://github.com/proximafusion/vmecpp@1d7e09941c89210be95b6b20f4d4d555f0a63096",
-    "simsopt==1.10.6",
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=8.0"]
+solvers = [
+    "vmecpp @ git+https://github.com/proximafusion/vmecpp@1d7e09941c89210be95b6b20f4d4d555f0a63096",
+    "simsopt==1.10.6",
+    "netCDF4>=1.6",
+    "h5py>=3.10",
+]
+cad = [
+    "gmsh>=4.12",
+    "PyMuPDF>=1.24",
+]
+gpu = [
+    "torch>=2.2",
+]
+test = [
+    "pytest>=8.0",
+]
+all = [
+    "w7x-twin[solvers,cad,gpu,test]",
+]
 
 [project.urls]
 Repository = "https://github.com/CharlesCNorton/w7x-twin"

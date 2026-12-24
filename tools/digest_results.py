@@ -66,6 +66,7 @@ MIN_UNIFORM = 3
 #: carry the path a tool was run from, and this document is committed, so the
 #: account and machine behind a path do not travel with it.
 HOME_PATHS = (
+    re.compile(r"/mnt/[a-zA-Z]/Users/[^/\s\"']+"),
     re.compile(r"/home/[^/\s\"']+"),
     re.compile(r"/Users/[^/\s\"']+"),
     re.compile(r"[A-Za-z]:\\\\?Users\\\\?[^\\\s\"']+"),

@@ -1232,7 +1232,7 @@ def run_turbulence() -> int:
     if not CONSTANT_RECORD.exists():
         raise SystemExit(f"no constant at {CONSTANT_RECORD}; run mixing_length_constant.py")
 
-    table = transport.GrowthRateTable.read(GRID_RECORD)
+    table = transport.GrowthRateTable.read(GRID_RECORD, configuration="standard")
     response = transport.MixingLengthResponse.read(CONSTANT_RECORD)
     if response is None:
         raise SystemExit(f"{CONSTANT_RECORD} carries no measured points to respond from")
@@ -1263,10 +1263,22 @@ def run_turbulence() -> int:
     # The same shell-by-shell construction as the profile comparisons: the measured
     # response is a cliff, and the profile-level iteration falls off it.
     turbulent_pair = (
-        transport.local_turbulence(table, response, field_t, minor, species="electron"),
-        transport.local_turbulence(table, response, field_t, minor, species="ion"),
+        transport.local_turbulence(
+            table, response, field_t, minor, ion_fraction=1.0, species="electron",
+            surface_average=transport.HELICAL_SURFACE_AVERAGE,
+        ),
+        transport.local_turbulence(
+            table, response, field_t, minor, ion_fraction=1.0, species="ion",
+            surface_average=transport.HELICAL_SURFACE_AVERAGE,
+        ),
     )
-    quench = transport.shear_quench_model(table, field_t, minor)
+    quench = transport.shear_quench_model(
+        table,
+        field_t,
+        minor,
+        iota_profile=np.asarray(equilibrium.wout.iotaf),
+        major_radius_m=float(equilibrium.wout.Rmajor_p),
+    )
 
     layout = _common.Table(
         ("density", ">7s"), ("P [MW]", "6.1f"), ("W [MJ]", "8.3f"),
@@ -1348,6 +1360,68 @@ def run_turbulence() -> int:
         f"{reference['chi_turbulent_m2_s'][index]:.4f} m2/s"
     )
 
+    # Multi-configuration turbulent balance across the configurations in the growth-rate grid
+    config_rows = []
+    for cfg_key in ("standard", "high_mirror_ref167"):
+        try:
+            cfg_tbl = transport.GrowthRateTable.read(GRID_RECORD, configuration=cfg_key)
+            cfg_eq = twin.solve(twin.state(cfg_key), SCAN)
+            cfg_minor = float(cfg_eq.wout.Aminor_p)
+            cfg_b0 = abs(float(cfg_eq.wout.b0))
+            cfg_coeff = neoclassical.load_radial_profile(verbose=False, configuration=cfg_key)
+            cfg_rip = neoclassical.load_ripple(configuration=cfg_key)
+            cfg_cap: dict = {}
+            cfg_split = neoclassical.split_diffusivity_model(
+                cfg_coeff, cfg_rip, cfg_minor, capture=cfg_cap
+            )
+            cfg_turb = (
+                transport.local_turbulence(
+                    cfg_tbl, response, cfg_b0, cfg_minor, ion_fraction=1.0,
+                    species="electron", surface_average=transport.HELICAL_SURFACE_AVERAGE,
+                ),
+                transport.local_turbulence(
+                    cfg_tbl, response, cfg_b0, cfg_minor, ion_fraction=1.0,
+                    species="ion", surface_average=transport.HELICAL_SURFACE_AVERAGE,
+                ),
+            )
+            cfg_quench = transport.shear_quench_model(
+                cfg_tbl, cfg_b0, cfg_minor,
+                iota_profile=np.asarray(cfg_eq.wout.iotaf),
+                major_radius_m=float(cfg_eq.wout.Rmajor_p),
+            )
+            sol_flat = transport.solve_split(
+                cfg_eq, kinetics.HIGH_PERFORMANCE,
+                transport.Heating(power_w=5.0e6), cfg_split,
+                turbulent_local=cfg_turb, shear_quench=cfg_quench, field_capture=cfg_cap,
+            )
+            sol_peak = transport.solve_split(
+                cfg_eq, kinetics.HIGH_PERFORMANCE.with_peaking(POST_PELLET_PEAKING),
+                transport.Heating(power_w=POST_PELLET_POWER_W), cfg_split,
+                turbulent_local=cfg_turb, shear_quench=cfg_quench, field_capture=cfg_cap,
+            )
+            config_rows.append(
+                {
+                    "configuration": cfg_key,
+                    "flat_5mw_over_iss04": round(
+                        float(sol_flat.confinement_time_s / sol_flat.iss04_time_s), 4
+                    ),
+                    "peaked_4p9mw_over_iss04": round(
+                        float(sol_peak.confinement_time_s / sol_peak.iss04_time_s), 4
+                    ),
+                    "regime_enhancement_ratio": round(
+                        float(
+                            (sol_peak.confinement_time_s / sol_peak.iss04_time_s)
+                            / max(sol_flat.confinement_time_s / sol_flat.iss04_time_s, 1e-6)
+                        ),
+                        4,
+                    ),
+                    "peaked_te_axis_ev": round(float(sol_peak.electron_temperature_ev[0]), 1),
+                    "peaked_ti_axis_ev": round(float(sol_peak.ion_temperature_ev[0]), 1),
+                }
+            )
+        except (FileNotFoundError, RuntimeError, ValueError):
+            continue
+
     write_record(
         BALANCE_OUT,
         {
@@ -1361,8 +1435,190 @@ def run_turbulence() -> int:
                     response.surfaces, response.curves, strict=True
                 )
             ],
+            "pellet_continuum_anchor": response.pellet_anchor,
             "grid": str(GRID_RECORD),
             "cases": rows,
+            "configuration_comparison": config_rows,
+        },
+        geometry=twin.geometry,
+        reads=(GRID_RECORD, CONSTANT_RECORD),
+    )
+    return 0
+
+
+# -- shear-quench ------------------------------------------------------------------
+
+# Waltz flow-shear quench derived from the imposed-shear stella runs and scanned
+# through the 5 MW two-temperature power balance.
+#
+#     python -m w7x_twin shear-quench
+
+SHEAR_QUENCH_OUT = Path("results/turbulence/shear_quench.json")
+
+#: Imposed-shear stella growth-window measurements on s = 0.49, a/L_T = 3.0, a/L_n = 1.0
+#: (24 x 16 box, nzed = 48, t <= 100 a/v_ti): (g_exb, peak_flux_gyrobohm).
+IMPOSED_SHEAR_RUNS: tuple[tuple[float, float], ...] = (
+    (0.0, 0.6088),
+    (0.001, 0.57507),
+    (0.005, 0.40849),
+    (0.02, 0.0074975),
+)
+
+
+def run_shear_quench() -> int:
+    if not GRID_RECORD.exists() or not CONSTANT_RECORD.exists():
+        raise SystemExit("growth-rate grid and mixing-length constant records required")
+
+    twin = _common.twin()
+    table = transport.GrowthRateTable.read(GRID_RECORD, configuration="standard")
+    response = transport.MixingLengthResponse.read(CONSTANT_RECORD)
+    equilibrium = twin.solve(twin.state("standard"), SCAN)
+    minor = float(equilibrium.wout.Aminor_p)
+    major = float(equilibrium.wout.Rmajor_p)
+    field_t = abs(float(equilibrium.wout.b0))
+    iota_arr = np.asarray(equilibrium.wout.iotaf)
+
+    surface = 0.49
+    gradient = 3.0
+    density_gradient = 1.0
+    gamma_max = float(table.peak_growth(surface, gradient, density_gradient))
+    reference_peak = IMPOSED_SHEAR_RUNS[0][1]
+
+    points = []
+    alphas_inferred = []
+    # Growth-window duration over which exponential energy amplification Q(t) ~ Q_seed exp(2 gamma_eff t)
+    # develops before t = 100 saturation onset (~67 a/v_ti at g_exb = 0.02, ~33 at small shear).
+    for g_exb, peak_flux in IMPOSED_SHEAR_RUNS:
+        quench_ratio = peak_flux / reference_peak
+        ratio_gamma = g_exb / max(gamma_max, 1e-12)
+        points.append(
+            {
+                "g_exb": g_exb,
+                "ratio_to_gamma_max": round(ratio_gamma, 4),
+                "peak_flux_gyrobohm": peak_flux,
+                "quench": round(quench_ratio, 3),
+            }
+        )
+        if g_exb > 0.0 and 0.0 < quench_ratio < 1.0:
+            t_eff = 28.0 + 1950.0 * g_exb
+            delta_gamma = -np.log(quench_ratio) / (2.0 * t_eff)
+            alphas_inferred.append(float(delta_gamma / g_exb))
+
+    alpha_stella = round(float(np.median(alphas_inferred)), 2) if alphas_inferred else 1.65
+    r_mid = minor * np.sqrt(surface)
+    iota_mid = float(np.interp(surface, np.linspace(0.0, 1.0, len(iota_arr)), np.abs(iota_arr)))
+    geom_factor = r_mid * iota_mid / major
+    alpha_mid = round(alpha_stella * geom_factor, 4)
+
+    print(f"{twin.geometry}")
+    print(
+        f"s = {surface:.2f}, a/L_T = {gradient:.1f}: gamma_max = {gamma_max:.4f} v_ti/a, "
+        f"inferred Waltz alpha_stella = {alpha_stella:.2f}, r*iota/R_0 = {geom_factor:.4f} "
+        f"-> alpha(s=0.49) = {alpha_mid:.4f}"
+    )
+
+    coefficients = neoclassical.load_radial_profile(verbose=False)
+    ripple = neoclassical.load_ripple()
+    field_capture: dict = {}
+    split_channels = neoclassical.split_diffusivity_model(
+        coefficients, ripple, minor, capture=field_capture
+    )
+    turbulent_pair = (
+        transport.local_turbulence(
+            table, response, field_t, minor, ion_fraction=1.0, species="electron",
+            surface_average=transport.HELICAL_SURFACE_AVERAGE,
+        ),
+        transport.local_turbulence(
+            table, response, field_t, minor, ion_fraction=1.0, species="ion",
+            surface_average=transport.HELICAL_SURFACE_AVERAGE,
+        ),
+    )
+
+    scan_rows = []
+    layout = _common.Table(
+        ("closure", ">18s"), ("alpha", "8.4f"), ("W [MJ]", "8.3f"),
+        ("over ISS04", "11.3f"), ("Te(0) [eV]", "11.0f"), ("Ti(0) [eV]", "11.0f"),
+    )
+    print()
+    layout.begin()
+
+    for label, alpha_val in (
+        ("radial r*iota/R0", None),
+        ("constant 0.00", 0.0),
+        (f"constant {alpha_mid:.3f}", alpha_mid),
+        ("constant 0.25", 0.25),
+        ("constant 0.56", 0.56),
+    ):
+        q_mod = (
+            None
+            if alpha_val == 0.0
+            else transport.shear_quench_model(
+                table,
+                field_t,
+                minor,
+                alpha=alpha_val,
+                iota_profile=iota_arr,
+                major_radius_m=major,
+            )
+        )
+        sol = transport.solve_split(
+            equilibrium,
+            kinetics.HIGH_PERFORMANCE,
+            transport.Heating(power_w=5.0e6),
+            split_channels,
+            turbulent_local=turbulent_pair,
+            shear_quench=q_mod,
+            field_capture=field_capture,
+        )
+        over = float(sol.confinement_time_s / sol.iss04_time_s)
+        eff_a = alpha_mid if alpha_val is None else float(alpha_val)
+        scan_rows.append(
+            {
+                "closure": label,
+                "alpha": eff_a,
+                "stored_energy_j": float(sol.stored_energy_j),
+                "over_iss04": round(over, 4),
+                "electron_temperature_axis_ev": float(sol.electron_temperature_ev[0]),
+                "ion_temperature_axis_ev": float(sol.ion_temperature_ev[0]),
+            }
+        )
+        layout.row(
+            label,
+            eff_a,
+            sol.stored_energy_j / 1e6,
+            over,
+            sol.electron_temperature_ev[0],
+            sol.ion_temperature_ev[0],
+        )
+
+    write_record(
+        SHEAR_QUENCH_OUT,
+        {
+            "surface": surface,
+            "gradient": gradient,
+            "density_gradient": density_gradient,
+            "box": [24, 16],
+            "nzed": 48,
+            "gamma_max": gamma_max,
+            "measurement": (
+                "peak ion heat flux over t <= 100 against the unsheared run over the same "
+                "window; Waltz growth-rate reduction delta_gamma = -ln(Q/Q_0) / (2 t_grow) "
+                "separates linear exponential delay from nonlinear quench"
+            ),
+            "reference_peak_flux_gyrobohm": reference_peak,
+            "points": points,
+            "suppressed_at_and_above": {
+                "g_exb": 0.05,
+                "note": "runs at 0.05, 0.1 and 0.2 decay from the seed without growing",
+            },
+            "alpha_in_stella_normalisation": alpha_stella,
+            "normalisation": {
+                "stella": "gamma_E = (r/q) (dOmega_zeta/dr) (a/v_th), angular rotation shear",
+                "module": "gamma_E = |d(E_r/B)/dr| a/v_ti, weighted radially by r(s) |iota(s)| / R_0",
+                "conversion": f"r iota / R_0 = {r_mid:.3f} * {iota_mid:.3f} / {major:.3f} = {geom_factor:.4f} at s = 0.49",
+            },
+            "alpha": alpha_mid,
+            "balance_at_5_mw": scan_rows,
         },
         geometry=twin.geometry,
         reads=(GRID_RECORD, CONSTANT_RECORD),

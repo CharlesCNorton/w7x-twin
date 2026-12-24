@@ -547,19 +547,26 @@ def run_stability() -> int:
         well_s, specific = diagnostics.specific_volume(wout)
         local_well = -np.gradient(specific) / abs(float(specific[0]))
         well = np.interp(s, well_s, local_well)
+        shaping = diagnostics.surface_shaping_metrics(wout)
         global_list = diagnostics.global_modes(
             s, pressure, transform, well, analysis.minor_radius_m,
             analysis.major_radius_m, analysis.b_axis_t,
+            shaping_grad_r2=shaping["grad_r2"],
+            poloidal_coupling=shaping["poloidal_coupling"],
         )
         tearing = []
         for m, n in resonances:
             result = diagnostics.tearing_index(
-                s, current, transform, m, n, analysis.minor_radius_m
+                s, current, transform, m, n, analysis.minor_radius_m,
+                shaping_grad_r2=shaping["grad_r2"],
+                ggj_d_r=resistive.d_r,
             )
             tearing.append(
                 {
                     "m": m, "n": n, "s_resonant": result.s_resonant,
                     "delta_prime_per_m": result.delta_prime_per_m,
+                    "shaping_metric_factor": result.shaping_metric_factor,
+                    "ggj_critical_delta_prime_per_m": result.ggj_critical_delta_prime_per_m,
                     "unstable": result.unstable,
                 }
             )
@@ -585,7 +592,8 @@ def run_stability() -> int:
                 "resonances": [f"{n}/{m}" for m, n in resonances],
                 "global_modes": [
                     {"m": g.m, "n": g.n, "eigenvalue": g.eigenvalue,
-                     "peak_s": g.peak_s, "unstable": g.unstable}
+                     "peak_s": g.peak_s, "sideband_fraction": g.sideband_fraction,
+                     "unstable": g.unstable}
                     for g in global_list
                 ],
                 "tearing": tearing,
@@ -666,6 +674,8 @@ def tearing_configuration_case(twin: Twin) -> dict:
         diagnostics.VACUUM_PERMEABILITY * density * proton_mass
     )
 
+    shaping = diagnostics.surface_shaping_metrics(wout)
+    resistive = diagnostics.resistive_interchange(output.mercier)
     layout = Table(
         ("resonance", ">9s"), ("s", "7.4f"), ("delta' [1/m]", "13.3f"),
         ("eta [ohm m]", "12.3e"), ("growth [1/s]", "13.3f"), ("layer time", ">11s"),
@@ -674,7 +684,9 @@ def tearing_configuration_case(twin: Twin) -> dict:
     entries = []
     for m, n in resonances:
         result = diagnostics.tearing_index(
-            s, current_density, transform, m, n, analysis.minor_radius_m
+            s, current_density, transform, m, n, analysis.minor_radius_m,
+            shaping_grad_r2=shaping["grad_r2"],
+            ggj_d_r=resistive.d_r,
         )
         if not np.isfinite(result.s_resonant):
             continue
@@ -685,13 +697,16 @@ def tearing_configuration_case(twin: Twin) -> dict:
             / analysis.major_radius_m
         )
         speed = float(np.interp(result.s_resonant, s, alfven))
+        net_delta = result.delta_prime_per_m - max(result.ggj_critical_delta_prime_per_m, 0.0)
         growth = diagnostics.tearing_growth_rate(
-            result.delta_prime_per_m, eta, wavenumber_gradient, speed
+            net_delta, eta, wavenumber_gradient, speed
         )
         entries.append(
             {
                 "m": m, "n": n, "s_resonant": result.s_resonant,
                 "delta_prime_per_m": result.delta_prime_per_m,
+                "shaping_metric_factor": result.shaping_metric_factor,
+                "ggj_critical_delta_prime_per_m": result.ggj_critical_delta_prime_per_m,
                 "unstable": result.unstable,
                 "resistivity_ohm_m": eta,
                 "parallel_wavenumber_gradient_per_m2": wavenumber_gradient,
@@ -1459,8 +1474,10 @@ def run_koeberl() -> int:
         + f" A, beta {100 * scalar('betatotal'):.2f} %"
     )
 
+    s_knots = np.linspace(0.0, 1.0, 16)
+    p_knots = np.interp(s_knots, s_grid, presf)
     state = twin.state(
-        "standard", scenario=Scenario.from_pressure_spline(s_grid[::4], presf[::4])
+        "standard", scenario=Scenario.from_pressure_spline(s_knots, p_knots)
     )
     keys = ("npc1", "npc2", "npc3", "npc4", "npc5", "pca", "pcb")
     state = twin.with_currents(
@@ -1498,6 +1515,126 @@ def run_koeberl() -> int:
             "reference": "Koeberl et al., MaxEnt 2023, Zenodo 8095035",
             "extcur_a": [float(v) for v in extcur],
             "rows": rows,
+        },
+        geometry=twin.geometry,
+    )
+    return 0
+
+
+# -- connection-length -------------------------------------------------------------
+
+# Bean-plane 2D wall-to-wall connection-length map over the full plasma vessel section.
+#
+#     python -m w7x_twin connection-length [configuration] [toroidal_turns]
+
+CONNECTION_LENGTH_OUT = Path("results/exhaust/connection_length.json")
+CONNECTION_GRID_R = 54
+CONNECTION_GRID_Z = 96
+CONNECTION_TOROIDAL_TURNS = 60
+
+
+def run_connection_length() -> int:
+    from matplotlib.colors import LogNorm
+    from w7x_twin.hardware.walls import inside_contour
+
+    key = arg(1, default="standard")
+    toroidal_turns = arg(2, int, CONNECTION_TOROIDAL_TURNS)
+    period_turns = toroidal_turns * 5
+
+    twin = _common.twin()
+    config = machine.get(key)
+    vessel = _common.vessel()
+    vacuum = VacuumField(twin.response, config.as_extcur())
+    equilibrium = twin.solve(twin.state(key), SCAN)
+
+    r_ves, z_ves = vessel.cut_at(0.0)
+    r_lcfs, z_lcfs = diagnostics.boundary_cut(equilibrium.wout, 0.0)
+
+    r_axis = np.linspace(float(r_ves.min()), float(r_ves.max()), CONNECTION_GRID_R)
+    z_axis = np.linspace(float(z_ves.min()), float(z_ves.max()), CONNECTION_GRID_Z)
+    grid_r, grid_z = np.meshgrid(r_axis, z_axis, indexing="xy")
+    flat_r, flat_z = grid_r.ravel(), grid_z.ravel()
+
+    in_vessel = inside_contour(flat_r, flat_z, r_ves, z_ves)
+    in_lcfs = inside_contour(flat_r, flat_z, r_lcfs, z_lcfs)
+    # Trace points outside the nested LCFS up to the plasma vessel wall
+    r_inner, z_inner = diagnostics.flux_surface(
+        equilibrium.wout, int(0.96 * (int(equilibrium.wout.ns) - 1)), 0.0
+    )
+    in_core = inside_contour(flat_r, flat_z, r_inner, z_inner)
+    candidate = in_vessel & (~in_core)
+
+    started = time.monotonic()
+    traced = fieldlines.connection_lengths(
+        vacuum,
+        flat_r[candidate],
+        flat_z[candidate],
+        vessel,
+        components=None,
+        turns=period_turns,
+        plane_phi=0.0,
+        steps_per_period=60,
+        wall_check_every=2,
+    )
+    elapsed = time.monotonic() - started
+
+    lengths_map = np.full(flat_r.shape, np.nan)
+    cand_lengths = np.where(traced.struck, traced.length_m, np.nan)
+    lengths_map[candidate] = cand_lengths
+    image = lengths_map.reshape(grid_r.shape)
+
+    sol_mask = candidate & (~in_lcfs) & np.isfinite(lengths_map)
+    separatrix_max = float(np.nanmax(lengths_map[candidate])) if np.isfinite(lengths_map[candidate]).any() else float("nan")
+    sol_median = float(np.nanmedian(lengths_map[sol_mask])) if sol_mask.any() else float("nan")
+
+    print(f"{twin.geometry}")
+    print(
+        f"{key}: {int(candidate.sum())} bean-plane points x {toroidal_turns} toroidal turns "
+        f"in {elapsed:.1f} s; peak L_c = {separatrix_max:.0f} m, SOL median = {sol_median:.2f} m"
+    )
+
+    fig, ax = plt.subplots(figsize=(6.4, 9.6))
+    cmap = plt.cm.inferno.copy()
+    cmap.set_bad("white")
+    mesh = ax.pcolormesh(
+        r_axis,
+        z_axis,
+        image,
+        cmap=cmap,
+        norm=LogNorm(vmin=1.0, vmax=max(separatrix_max, 2.0e3)),
+        shading="nearest",
+    )
+    ax.plot(r_ves, z_ves, color="#2b6cb0", linewidth=1.6, label="plasma vessel")
+    ax.plot(r_lcfs, z_lcfs, color="#2ecc71", linewidth=1.6, label="VMEC boundary")
+    ax.set_aspect("equal")
+    ax.set_xlabel("R [m]")
+    ax.set_ylabel("Z [m]")
+    ax.legend(loc="upper right", fontsize=9)
+    ax.set_title(
+        f"W7-X connection length at the bean plane, {config.label}\n"
+        f"white where the line stays confined for {toroidal_turns} toroidal turns",
+        fontsize=11,
+    )
+    cbar = fig.colorbar(mesh, ax=ax, fraction=0.075, pad=0.03)
+    cbar.set_label("connection length to the wall [m]")
+
+    DOCS_DIR.mkdir(exist_ok=True)
+    fig_path = DOCS_DIR / f"w7x_connection_length_{key}.png"
+    fig.savefig(fig_path, dpi=145, bbox_inches="tight")
+    plt.close(fig)
+    print(f"wrote {fig_path}")
+
+    write_record(
+        CONNECTION_LENGTH_OUT,
+        {
+            "configuration": key,
+            "toroidal_turns": toroidal_turns,
+            "grid_shape": [CONNECTION_GRID_Z, CONNECTION_GRID_R],
+            "points_traced": int(candidate.sum()),
+            "peak_connection_length_m": separatrix_max,
+            "sol_median_connection_length_m": sol_median,
+            "figure": fig_path.as_posix(),
+            "seconds": elapsed,
         },
         geometry=twin.geometry,
     )
