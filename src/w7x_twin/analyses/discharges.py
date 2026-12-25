@@ -545,76 +545,8 @@ def trim_field(twin: Twin, radius: float, waveform: dict[str, float]):
     return positions, currents
 
 
-def biot_savart(positions, currents, points: np.ndarray) -> np.ndarray:
-    """Field of a set of closed filaments at Cartesian points, in tesla."""
-    pts = np.asarray(points, dtype=float)
-    orig_shape = pts.shape
-    flat_pts = pts.reshape(-1, 3)
-    out = np.zeros_like(flat_pts)
-    active = [
-        (np.asarray(f, dtype=float), float(c))
-        for f, c in zip(positions, currents, strict=True)
-        if float(c) != 0.0 and len(f) >= 2
-    ]
-    if not active or len(flat_pts) == 0:
-        return out.reshape(orig_shape)
-
-    starts = np.concatenate([f[:-1] for f, _ in active], axis=0)
-    ends_pt = np.concatenate([f[1:] for f, _ in active], axis=0)
-    segments = ends_pt - starts
-    seg_curr = np.concatenate(
-        [np.full(len(f) - 1, c * 1.0e-7, dtype=float) for f, c in active]
-    )
-
-    p_step = 512
-    s_step = 4096
-    n_pts = len(flat_pts)
-    n_seg = len(starts)
-    for p0 in range(0, n_pts, p_step):
-        p_blk = flat_pts[p0 : p0 + p_step]
-        acc = np.zeros_like(p_blk)
-        for s0 in range(0, n_seg, s_step):
-            st_b = starts[s0 : s0 + s_step]
-            en_b = ends_pt[s0 : s0 + s_step]
-            sg_b = segments[s0 : s0 + s_step]
-            cu_b = seg_curr[s0 : s0 + s_step]
-            delta = p_blk[:, None, :] - st_b[None, :, :]
-            end = p_blk[:, None, :] - en_b[None, :, :]
-            norm_a = np.linalg.norm(delta, axis=-1)
-            norm_b = np.linalg.norm(end, axis=-1)
-            dot_ab = np.sum(delta * end, axis=-1)
-            ab = norm_a * norm_b
-            denom = ab * (ab + dot_ab)
-            weight = np.where(
-                denom > 0.0,
-                cu_b[None, :] * (norm_a + norm_b) / np.maximum(denom, 1e-30),
-                0.0,
-            )
-            cross = np.cross(delta, sg_b[None, :, :])
-            acc += np.sum(cross * weight[:, :, None], axis=1)
-        out[p0 : p0 + p_step] = acc
-    return out.reshape(orig_shape)
-
-
-class FilamentField:
-    """A vacuum-field-like callable backed by filaments rather than a tabulated grid."""
-
-    def __init__(self, positions, currents) -> None:
-        self.positions = positions
-        self.currents = currents
-
-    def __call__(self, r, phi, z):
-        r = np.asarray(r, dtype=float)
-        phi = np.asarray(phi, dtype=float)
-        z = np.asarray(z, dtype=float)
-        points = np.stack([r * np.cos(phi), r * np.sin(phi), z], axis=-1)
-        cartesian = biot_savart(self.positions, self.currents, points)
-        b_x, b_y, b_z = cartesian[..., 0], cartesian[..., 1], cartesian[..., 2]
-        return (
-            b_x * np.cos(phi) + b_y * np.sin(phi),
-            -b_x * np.sin(phi) + b_y * np.cos(phi),
-            b_z,
-        )
+biot_savart = field.biot_savart
+FilamentField = field.FilamentField
 
 
 def run_trim_radius() -> int:

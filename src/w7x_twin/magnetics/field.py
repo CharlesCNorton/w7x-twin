@@ -413,3 +413,207 @@ def refine(points: np.ndarray, samples: int = 4096) -> np.ndarray:
     if count % 2 == 0 and keep == len(spectrum):
         padded[count // 2] *= 0.5
     return np.fft.irfft(padded, n=samples, axis=0) * (samples / count)
+
+
+def biot_savart(positions, currents, points: np.ndarray) -> np.ndarray:
+    """Field of a set of closed polyline filaments at Cartesian points, in tesla."""
+    pts = np.asarray(points, dtype=float)
+    orig_shape = pts.shape
+    flat_pts = pts.reshape(-1, 3)
+    out = np.zeros_like(flat_pts)
+    active = [
+        (np.asarray(f, dtype=float), float(c))
+        for f, c in zip(positions, currents, strict=True)
+        if float(c) != 0.0 and len(f) >= 2
+    ]
+    if not active or len(flat_pts) == 0:
+        return out.reshape(orig_shape)
+
+    starts = np.concatenate([f[:-1] for f, _ in active], axis=0)
+    ends_pt = np.concatenate([f[1:] for f, _ in active], axis=0)
+    segments = ends_pt - starts
+    seg_curr = np.concatenate(
+        [np.full(len(f) - 1, c * 1.0e-7, dtype=float) for f, c in active]
+    )
+
+    p_step = 512
+    s_step = 4096
+    n_pts = len(flat_pts)
+    n_seg = len(starts)
+    for p0 in range(0, n_pts, p_step):
+        p_blk = flat_pts[p0 : p0 + p_step]
+        acc = np.zeros_like(p_blk)
+        for s0 in range(0, n_seg, s_step):
+            st_b = starts[s0 : s0 + s_step]
+            en_b = ends_pt[s0 : s0 + s_step]
+            sg_b = segments[s0 : s0 + s_step]
+            cu_b = seg_curr[s0 : s0 + s_step]
+            delta = p_blk[:, None, :] - st_b[None, :, :]
+            end = p_blk[:, None, :] - en_b[None, :, :]
+            norm_a = np.linalg.norm(delta, axis=-1)
+            norm_b = np.linalg.norm(end, axis=-1)
+            dot_ab = np.sum(delta * end, axis=-1)
+            ab = norm_a * norm_b
+            denom = ab * (ab + dot_ab)
+            weight = np.where(
+                denom > 0.0,
+                cu_b[None, :] * (norm_a + norm_b) / np.maximum(denom, 1e-30),
+                0.0,
+            )
+            cross = np.cross(delta, sg_b[None, :, :])
+            acc += np.sum(cross * weight[:, :, None], axis=1)
+        out[p0 : p0 + p_step] = acc
+    return out.reshape(orig_shape)
+
+
+class FilamentField:
+    """A vacuum-field-like callable ``(r, phi, z) -> (B_r, B_phi, B_z)`` backed by filaments."""
+
+    def __init__(self, positions, currents) -> None:
+        self.positions = positions
+        self.currents = currents
+
+    def __call__(self, r, phi, z):
+        r = np.asarray(r, dtype=float)
+        phi = np.asarray(phi, dtype=float)
+        z = np.asarray(z, dtype=float)
+        points = np.stack([r * np.cos(phi), r * np.sin(phi), z], axis=-1)
+        cartesian = biot_savart(self.positions, self.currents, points)
+        b_x, b_y, b_z = cartesian[..., 0], cartesian[..., 1], cartesian[..., 2]
+        return (
+            b_x * np.cos(phi) + b_y * np.sin(phi),
+            -b_x * np.sin(phi) + b_y * np.cos(phi),
+            b_z,
+        )
+
+
+def write_mgrid_netcdf(
+    table,
+    path: str | Path,
+    circuit_keys: tuple[str, ...] | list[str] | None = None,
+) -> Path:
+    """Serialize a ``MagneticFieldResponseTable`` (or duck-typed response table) into the
+    VMEC/VMEC++ NetCDF ``mgrid`` schema consumed by ``MGridProvider::LoadFile`` in
+    ``vmecpp.run_batch`` (PRs #1119/#1120) and GPU ``NestorCudaState`` (PR #1121)."""
+    out_path = Path(path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    p = table.parameters
+    nfp = int(p.number_of_field_periods)
+    num_r = int(p.number_of_r_grid_points)
+    num_z = int(p.number_of_z_grid_points)
+    num_phi = int(p.number_of_phi_grid_points)
+    r_min = float(p.r_grid_minimum)
+    r_max = float(p.r_grid_maximum)
+    z_min = float(p.z_grid_minimum)
+    z_max = float(p.z_grid_maximum)
+
+    b_r = np.asarray(table.b_r, dtype=np.float64)
+    b_p = np.asarray(table.b_p, dtype=np.float64)
+    b_z = np.asarray(table.b_z, dtype=np.float64)
+    nextcur = int(b_r.shape[0])
+    shape_3d = (num_phi, num_z, num_r)
+
+    names = (
+        [str(k) for k in circuit_keys]
+        if circuit_keys is not None and len(circuit_keys) == nextcur
+        else [f"circuit_{i + 1:03d}" for i in range(nextcur)]
+    )
+    str_width = 30
+    coil_chars = np.full((nextcur, str_width), b" ", dtype="S1")
+    for idx, nm in enumerate(names):
+        raw = nm.encode("ascii", errors="replace")[:str_width]
+        for c_i, byte_val in enumerate(raw):
+            coil_chars[idx, c_i] = bytes([byte_val])
+
+    tmp_path = out_path.with_suffix(out_path.suffix + ".tmp")
+    try:
+        import netCDF4  # type: ignore[import-not-found]
+
+        with netCDF4.Dataset(str(tmp_path), "w", format="NETCDF3_CLASSIC") as ds:
+            ds.createDimension("stringsize", str_width)
+            ds.createDimension("dim_00001", 1)
+            ds.createDimension("external_coils", nextcur)
+            ds.createDimension("rad", num_r)
+            ds.createDimension("zee", num_z)
+            ds.createDimension("phi", num_phi)
+
+            for vname, val in (
+                ("ir", num_r),
+                ("jz", num_z),
+                ("kp", num_phi),
+                ("nfp", nfp),
+                ("nextcur", nextcur),
+            ):
+                var = ds.createVariable(vname, "i4", ())
+                var.assignValue(val)
+
+            for vname, val in (
+                ("rmin", r_min),
+                ("rmax", r_max),
+                ("zmin", z_min),
+                ("zmax", z_max),
+            ):
+                var = ds.createVariable(vname, "f8", ())
+                var.assignValue(val)
+
+            mode_var = ds.createVariable("mgrid_mode", "S1", ("dim_00001",))
+            mode_var[:] = np.array([b"R"], dtype="S1")
+
+            cg_var = ds.createVariable("coil_group", "S1", ("external_coils", "stringsize"))
+            cg_var[:, :] = coil_chars
+
+            for i in range(nextcur):
+                tag = f"{i + 1:03d}"
+                v_br = ds.createVariable(f"br_{tag}", "f8", ("phi", "zee", "rad"))
+                v_bp = ds.createVariable(f"bp_{tag}", "f8", ("phi", "zee", "rad"))
+                v_bz = ds.createVariable(f"bz_{tag}", "f8", ("phi", "zee", "rad"))
+                v_br[:, :, :] = b_r[i].reshape(shape_3d)
+                v_bp[:, :, :] = b_p[i].reshape(shape_3d)
+                v_bz[:, :, :] = b_z[i].reshape(shape_3d)
+    except ImportError:
+        from scipy.io import netcdf_file
+
+        with netcdf_file(str(tmp_path), "w", version=1) as ds:
+            ds.createDimension("stringsize", str_width)
+            ds.createDimension("dim_00001", 1)
+            ds.createDimension("external_coils", nextcur)
+            ds.createDimension("rad", num_r)
+            ds.createDimension("zee", num_z)
+            ds.createDimension("phi", num_phi)
+
+            for vname, val in (
+                ("ir", num_r),
+                ("jz", num_z),
+                ("kp", num_phi),
+                ("nfp", nfp),
+                ("nextcur", nextcur),
+            ):
+                var = ds.createVariable(vname, "i", ())
+                var[()] = val
+
+            for vname, val in (
+                ("rmin", r_min),
+                ("rmax", r_max),
+                ("zmin", z_min),
+                ("zmax", z_max),
+            ):
+                var = ds.createVariable(vname, "d", ())
+                var[()] = val
+
+            mode_var = ds.createVariable("mgrid_mode", "c", ("dim_00001",))
+            mode_var[:] = np.array([b"R"], dtype="S1")
+
+            cg_var = ds.createVariable("coil_group", "c", ("external_coils", "stringsize"))
+            cg_var[:, :] = coil_chars
+
+            for i in range(nextcur):
+                tag = f"{i + 1:03d}"
+                v_br = ds.createVariable(f"br_{tag}", "d", ("phi", "zee", "rad"))
+                v_bp = ds.createVariable(f"bp_{tag}", "d", ("phi", "zee", "rad"))
+                v_bz = ds.createVariable(f"bz_{tag}", "d", ("phi", "zee", "rad"))
+                v_br[:, :, :] = b_r[i].reshape(shape_3d)
+                v_bp[:, :, :] = b_p[i].reshape(shape_3d)
+                v_bz[:, :, :] = b_z[i].reshape(shape_3d)
+
+    tmp_path.replace(out_path)
+    return out_path

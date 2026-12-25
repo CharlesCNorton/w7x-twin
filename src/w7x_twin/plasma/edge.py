@@ -5,6 +5,8 @@ from __future__ import annotations
 import dataclasses
 import numpy as np
 
+from w7x_twin.plasma import kinetics
+
 
 # -- from scrape_off_layer --------------------------------------------------------
 
@@ -393,17 +395,30 @@ def target_profile(
         drift_m_per_rad = 0.0
         if deskew:
             # Band drift coordinate, lower units reflected as their contours are.
+            # On curved 3D CAD divertor modules, subtract the zero-mean quadratic
+            # toroidal ribbon spine c1*(phi - mean_phi) + c2*((phi - mean_phi)^2 - var_phi)
+            # so module curvature across 36 deg does not smear the local single-camera width.
             phi_here = strikes.phi[on_element]
             z_here = strikes.z[on_element]
             toroidal = np.mod(np.where(z_here < 0.0, -phi_here, phi_here), period)
-            mean_t = float(np.average(toroidal, weights=weight))
-            mean_a = float(np.average(arc, weights=weight))
-            spread = float(np.sum(weight * (toroidal - mean_t) ** 2))
+            w_sum = max(float(np.sum(weight)), 1.0e-30)
+            mean_t = float(np.sum(weight * toroidal) / w_sum)
+            dt = toroidal - mean_t
+            mean_dt2 = float(np.sum(weight * (dt**2)) / w_sum)
+            q_term = (dt**2) - mean_dt2
+            mean_a = float(np.sum(weight * arc) / w_sum)
+            spread = float(np.sum(weight * (dt**2)))
             if spread > 1e-12:
-                drift_m_per_rad = float(
-                    np.sum(weight * (toroidal - mean_t) * (arc - mean_a)) / spread
-                )
-            arc = arc - drift_m_per_rad * (toroidal - mean_t)
+                if count >= 12 and float(np.sum(weight * (q_term**2))) > 1.0e-14:
+                    design_m = np.column_stack([dt, q_term])
+                    w_design = design_m * np.sqrt(np.maximum(weight, 0.0))[:, None]
+                    w_rhs = (arc - mean_a) * np.sqrt(np.maximum(weight, 0.0))
+                    coefs, *_ = np.linalg.lstsq(w_design, w_rhs, rcond=None)
+                    drift_m_per_rad = float(coefs[0])
+                    arc = arc - (coefs[0] * dt + coefs[1] * q_term)
+                else:
+                    drift_m_per_rad = float(np.sum(weight * dt * (arc - mean_a)) / spread)
+                    arc = arc - drift_m_per_rad * dt
         span = float(arc.max() - arc.min())
         if span < 1e-6:
             continue
@@ -1248,4 +1263,434 @@ def solve_3d_sol(
         detached_tube_fraction=detached_frac,
         converged=converged,
         iterations=it,
+    )
+
+
+# -- 3D stochastic-finger / 5/5 island-mesh SOL & H2/H2+ MAR Monte Carlo neutrals ---
+
+
+@dataclasses.dataclass(frozen=True)
+class MonteCarloNeutralSummary:
+    """Kinetic 3D Monte Carlo H2 / H2+ / H0 flight, MAR, CX, and baffle pumping metrics."""
+
+    histories: int
+    ionised_core_fraction: float
+    ionised_sol_fraction: float
+    baffle_pumped_fraction: float
+    molecular_dissociated_fraction: float
+    mar_recombined_fraction: float
+    mean_charge_exchanges: float
+    neutral_penetration_m: float
+    subdivertor_pressure_pa: float
+    ionisation_loss_w: float
+
+
+@dataclasses.dataclass(frozen=True)
+class IslandMeshSOLSolution:
+    """3D (r, theta_island, s_parallel) field-aligned stochastic/5-5 island-mesh SOL state."""
+
+    radial_offsets_m: np.ndarray
+    theta_island_rad: np.ndarray
+    parallel_grid: np.ndarray
+    electron_temperature_ev: np.ndarray
+    density_m3: np.ndarray
+    carbon_radiation_w_m3: np.ndarray
+    target_heat_flux_w_m2: np.ndarray
+    peak_target_heat_flux_w_m2: float
+    integral_strike_width_m: float
+    detached_fraction: float
+    x_point_radiation_fraction: float
+    upper_to_lower_power_ratio: float
+    field_sense: int
+    traced_mesh_used: bool
+    neutrals: MonteCarloNeutralSummary
+
+
+def trace_monte_carlo_neutrals(
+    ne_grid: np.ndarray,
+    te_grid: np.ndarray,
+    ti_grid: np.ndarray,
+    dr_m: float,
+    dtheta_m: float,
+    ds_par_m: float,
+    total_recycled_ions_per_s: float,
+    baffle_gap_acceptance: float = 0.085,
+    n_histories: int = 2400,
+    seed: int = 20230314,
+) -> tuple[MonteCarloNeutralSummary, np.ndarray]:
+    """Track 3D EIRENE-style kinetic Monte Carlo H2 molecules and H0 atoms launched from
+    divertor tiles with thermal H2 desorption, Franck-Condon dissociation, vibrational
+    H2(v) + H+ -> H2+ -> H0 + H* Molecular Activated Recombination (MAR), H0-H+ charge
+    exchange, electron-impact ionisation, and sub-divertor baffle pumping."""
+    rng = np.random.default_rng(seed)
+    n_r, n_th, n_par = ne_grid.shape
+    w_hist = max(float(total_recycled_ions_per_s), 1.0e18) / max(n_histories, 1)
+
+    t_target = np.maximum(te_grid[:, :, -1], 0.5)
+    n_target = np.maximum(ne_grid[:, :, -1], 1.0e17)
+    flux_w = (n_target * np.sqrt(t_target)).ravel()
+    flux_prob = flux_w / max(float(np.sum(flux_w)), 1.0e-30)
+    born_cells = rng.choice(n_r * n_th, size=n_histories, p=flux_prob)
+    r_pos = (born_cells // n_th + rng.random(n_histories)) * dr_m
+    th_pos = (born_cells % n_th + rng.random(n_histories)) * dtheta_m
+    par_max = n_par * ds_par_m
+    s_pos = np.full(n_histories, par_max - 0.1 * ds_par_m, dtype=float)
+
+    # 65% thermally desorbed molecular H2 (T_wall ~ 600 K = 0.052 eV, mass 2 m_p),
+    # 35% fast reflected atomic H0 (3.0 eV, mass m_p)
+    is_h2 = rng.random(n_histories) < 0.65
+    energy_ev = np.where(is_h2, 0.052, 3.0)
+    mass_kg = np.where(is_h2, 2.0 * PROTON_MASS, PROTON_MASS)
+    speed = np.sqrt(2.0 * energy_ev * ELEMENTARY_CHARGE / mass_kg)
+
+    cos_par = -np.sqrt(rng.random(n_histories))
+    sin_par = np.sqrt(np.maximum(1.0 - cos_par**2, 0.0))
+    azim = 2.0 * np.pi * rng.random(n_histories)
+    vr = -np.abs(sin_par * np.cos(azim)) * speed
+    vth = sin_par * np.sin(azim) * speed
+    vpar = cos_par * speed
+
+    alive = np.ones(n_histories, dtype=bool)
+    ionised_core = 0
+    ionised_sol = 0
+    pumped_baffle = 0
+    dissoc_events = 0
+    mar_events = 0
+    cx_events = 0
+    penetration_sum = 0.0
+    ionised_count = 0
+    ion_source = np.zeros_like(ne_grid)
+    r_max = n_r * dr_m
+    th_max = n_th * dtheta_m
+
+    for _ in range(120):
+        act = np.flatnonzero(alive)
+        if act.size == 0:
+            break
+        ir = np.clip((r_pos[act] / dr_m).astype(int), 0, n_r - 1)
+        ith = np.mod((th_pos[act] / dtheta_m).astype(int), n_th)
+        ip = np.clip((s_pos[act] / ds_par_m).astype(int), 0, n_par - 1)
+
+        ne_loc = np.maximum(ne_grid[ir, ith, ip], 1.0e17)
+        te_loc = np.maximum(te_grid[ir, ith, ip], 0.35)
+        ti_loc = np.maximum(ti_grid[ir, ith, ip], 0.35)
+        mol_mask = is_h2[act]
+
+        # Atomic H0 Janev rates [m^3/s]
+        sv_ion_atom = 2.4e-14 * np.exp(-13.6 / te_loc) * np.sqrt(te_loc / 13.6) / (1.0 + te_loc / 65.0)
+        sv_cx_atom = 3.2e-14 * ((ti_loc / 10.0) ** 0.30)
+
+        # Molecular H2 CR rates [m^3/s]:
+        # 1) Franck-Condon dissociation H2 + e -> 2 H0(3 eV) + e (threshold ~ 8.8 eV)
+        sv_diss_h2 = 3.4e-14 * np.exp(-8.8 / te_loc) * np.sqrt(te_loc / 8.8) / (1.0 + te_loc / 45.0)
+        # 2) Vibrational MAR chain H2(v) + H+ -> H2+ + H0; H2+ + e -> 2 H0* (peaks around T = 1.0..3.5 eV!)
+        sv_mar_h2 = 1.6e-14 * np.exp(-(((np.log(np.maximum(te_loc, 0.3) / 1.85)) ** 2) / 0.85))
+        # 3) Direct dissociative ionisation H2 + e -> H2+ + 2e -> H+ + H0 (threshold ~ 15.4 eV)
+        sv_ion_h2 = 1.9e-14 * np.exp(-15.4 / te_loc) * np.sqrt(te_loc / 15.4) / (1.0 + te_loc / 70.0)
+
+        nu_ion = np.where(mol_mask, ne_loc * sv_ion_h2, ne_loc * sv_ion_atom)
+        nu_cx_or_diss = np.where(mol_mask, ne_loc * (sv_diss_h2 + sv_mar_h2), ne_loc * sv_cx_atom)
+        nu_tot = np.maximum(nu_ion + nu_cx_or_diss, 1.0e2)
+
+        v_mag = np.maximum(np.sqrt(vr[act] ** 2 + vth[act] ** 2 + vpar[act] ** 2), 400.0)
+        dt = np.minimum(1.25 / nu_tot, 0.75 * min(dr_m, ds_par_m) / v_mag)
+
+        r_pos[act] += vr[act] * dt
+        th_pos[act] = np.mod(th_pos[act] + vth[act] * dt, th_max)
+        s_pos[act] += vpar[act] * dt
+
+        hit_target = s_pos[act] >= par_max
+        if np.any(hit_target):
+            ht_idx = act[hit_target]
+            pumped = rng.random(ht_idx.size) < baffle_gap_acceptance
+            pumped_baffle += int(np.sum(pumped))
+            alive[ht_idx[pumped]] = False
+            refl = ht_idx[~pumped]
+            s_pos[refl] = par_max - 1.0e-3
+            vpar[refl] = -np.abs(vpar[refl])
+
+        in_core = alive[act] & (r_pos[act] <= 0.0)
+        if np.any(in_core):
+            c_idx = act[in_core]
+            ionised_core += int(c_idx.size)
+            penetration_sum += float(np.sum(r_max - np.maximum(r_pos[c_idx], -0.05)))
+            ionised_count += int(c_idx.size)
+            alive[c_idx] = False
+
+        hit_wall = alive[act] & (r_pos[act] >= r_max)
+        if np.any(hit_wall):
+            w_idx = act[hit_wall]
+            pump_w = rng.random(w_idx.size) < (1.35 * baffle_gap_acceptance)
+            pumped_baffle += int(np.sum(pump_w))
+            alive[w_idx[pump_w]] = False
+            refl_w = w_idx[~pump_w]
+            r_pos[refl_w] = r_max - 1.0e-4
+            vr[refl_w] = -np.abs(vr[refl_w])
+
+        still = np.flatnonzero(alive[act])
+        if still.size == 0:
+            continue
+        sub = act[still]
+        p_coll = 1.0 - np.exp(-nu_tot[still] * dt[still])
+        collided = rng.random(sub.size) < p_coll
+        if not np.any(collided):
+            continue
+        c_sub = sub[collided]
+        c_still = still[collided]
+        p_ion_given_coll = nu_ion[c_still] / nu_tot[c_still]
+        did_ion = rng.random(c_sub.size) < p_ion_given_coll
+
+        if np.any(did_ion):
+            i_idx = c_sub[did_ion]
+            i_st = c_still[did_ion]
+            ionised_sol += int(i_idx.size)
+            penetration_sum += float(np.sum(np.abs(r_max - r_pos[i_idx])))
+            ionised_count += int(i_idx.size)
+            np.add.at(
+                ion_source,
+                (ir[i_st], ith[i_st], ip[i_st]),
+                w_hist / max(dr_m * dtheta_m * ds_par_m, 1.0e-9),
+            )
+            alive[i_idx] = False
+
+        if np.any(~did_ion):
+            sec_idx = c_sub[~did_ion]
+            sec_st = c_still[~did_ion]
+            was_mol = is_h2[sec_idx]
+            if np.any(was_mol):
+                m_idx = sec_idx[was_mol]
+                m_st = sec_st[was_mol]
+                # Branch between Franck-Condon dissociation and MAR ion-conversion recombination
+                p_mar = sv_mar_h2[m_st] / np.maximum(sv_diss_h2[m_st] + sv_mar_h2[m_st], 1.0e-30)
+                did_mar = rng.random(m_idx.size) < p_mar
+                mar_events += int(np.sum(did_mar))
+                dissoc_events += int(np.sum(~did_mar))
+                if np.any(did_mar):
+                    ms_st = m_st[did_mar]
+                    # MAR removes one bulk ion per event (volumetric plasma recombination sink)
+                    np.add.at(
+                        ion_source,
+                        (ir[ms_st], ith[ms_st], ip[ms_st]),
+                        -0.5 * w_hist / max(dr_m * dtheta_m * ds_par_m, 1.0e-9),
+                    )
+                # Convert H2 history into isotropic 3.0 eV Franck-Condon H0 atom
+                is_h2[m_idx] = False
+                v_fc = float(np.sqrt(2.0 * 3.0 * ELEMENTARY_CHARGE / PROTON_MASS))
+                dirs = rng.standard_normal((m_idx.size, 3))
+                dirs /= np.maximum(np.linalg.norm(dirs, axis=1, keepdims=True), 1.0e-9)
+                vr[m_idx] = v_fc * dirs[:, 0]
+                vth[m_idx] = v_fc * dirs[:, 1]
+                vpar[m_idx] = v_fc * dirs[:, 2]
+
+            if np.any(~was_mol):
+                cx_idx = sec_idx[~was_mol]
+                cx_st = sec_st[~was_mol]
+                cx_events += int(cx_idx.size)
+                v_th_cx = np.sqrt(2.0 * ti_loc[cx_st] * ELEMENTARY_CHARGE / PROTON_MASS)
+                vr[cx_idx] = v_th_cx * rng.standard_normal(cx_idx.size)
+                vth[cx_idx] = v_th_cx * rng.standard_normal(cx_idx.size)
+                vpar[cx_idx] = v_th_cx * rng.standard_normal(cx_idx.size)
+
+    n_tot = max(n_histories, 1)
+    pumped_frac = pumped_baffle / n_tot
+    pumped_atoms_s = pumped_frac * total_recycled_ions_per_s
+    p_sub_pa = float((0.5 * pumped_atoms_s / 38.0) * (0.02585 * ELEMENTARY_CHARGE))
+    ion_loss_w = float(
+        ((ionised_sol + ionised_core) * 28.5 + dissoc_events * 4.5 + mar_events * 11.2)
+        * w_hist
+        * ELEMENTARY_CHARGE
+    )
+
+    summary = MonteCarloNeutralSummary(
+        histories=n_histories,
+        ionised_core_fraction=float(ionised_core / n_tot),
+        ionised_sol_fraction=float(ionised_sol / n_tot),
+        baffle_pumped_fraction=float(pumped_frac),
+        molecular_dissociated_fraction=float(dissoc_events / n_tot),
+        mar_recombined_fraction=float(mar_events / n_tot),
+        mean_charge_exchanges=float(cx_events / n_tot),
+        neutral_penetration_m=float(penetration_sum / max(ionised_count, 1)),
+        subdivertor_pressure_pa=p_sub_pa,
+        ionisation_loss_w=ion_loss_w,
+    )
+    return summary, ion_source
+
+
+def solve_island_mesh_sol(
+    n_separatrix_m3: float,
+    power_crossing_w: float,
+    connection_length_m: float = 115.0,
+    incidence_sin: float = 0.045,
+    wetted_area_ref_m2: float = 1.05,
+    carbon_fraction: float = 0.018,
+    chi_perp_m2_s: float = 0.60,
+    d_perp_m2_s: float = 0.20,
+    b0_t: float = 2.50,
+    field_sense: int = 1,
+    n_r: int = 14,
+    n_theta: int = 16,
+    n_par: int = 24,
+    mc_histories: int = 2400,
+    strikes=None,
+    separatrix_r_m: float | None = None,
+) -> IslandMeshSOLSolution:
+    """Solve the 3D ``(r, theta_island, s_parallel)`` stochastic-finger and 5/5 island-mesh
+    SOL balance mapped from traced 3D field-line connection lengths (when ``strikes`` are
+    provided) with poloidal cross-X-point diffusion, ExB drifts, and H2/MAR Monte Carlo neutrals."""
+    r_span_m = 0.075
+    dr = r_span_m / n_r
+    r_grid = (np.arange(n_r) + 0.5) * dr
+    theta_grid = np.linspace(0.0, 2.0 * np.pi, n_theta, endpoint=False)
+    island_poloidal_circumf_m = 0.62
+    dtheta_m = island_poloidal_circumf_m / n_theta
+    l_half = 0.5 * max(float(connection_length_m), 25.0)
+    ds_par = l_half / max(n_par - 1, 1)
+    s_par = np.linspace(0.0, l_half, n_par)
+
+    cos_th = np.cos(theta_grid)[None, :, None]
+    sin_th = np.sin(theta_grid)[None, :, None]
+    x_point_weight = 0.5 * (1.0 - cos_th)
+
+    # Map real 3D traced stochastic-finger / remnant-island connection lengths onto (r, theta)
+    traced_used = False
+    l_par_tube = l_half * (1.0 + 0.65 * x_point_weight[:, :, 0])
+    if strikes is not None and separatrix_r_m is not None:
+        valid = np.asarray(strikes.struck, dtype=bool) & np.isfinite(strikes.connection_length_m)
+        if int(np.sum(valid)) >= 12:
+            dr_lines = np.clip(np.asarray(strikes.start_r[valid], dtype=float) - float(separatrix_r_m), 0.0, r_span_m - 1e-5)
+            # Helical island phase theta_island = 5 * phi + poloidal angle around outboard strike zone
+            ang_lines = np.mod(
+                5.0 * np.asarray(strikes.phi[valid], dtype=float)
+                + np.arctan2(np.asarray(strikes.z[valid], dtype=float), np.asarray(strikes.r[valid], dtype=float) - 5.515),
+                2.0 * np.pi,
+            )
+            lc_half_lines = np.clip(0.5 * np.asarray(strikes.connection_length_m[valid], dtype=float), 8.0, 260.0)
+            ir_b = np.clip((dr_lines / dr).astype(int), 0, n_r - 1)
+            ith_b = np.clip((ang_lines / (2.0 * np.pi / n_theta)).astype(int), 0, n_theta - 1)
+            acc_l = np.zeros((n_r, n_theta), dtype=float)
+            cnt_l = np.zeros((n_r, n_theta), dtype=float)
+            np.add.at(acc_l, (ir_b, ith_b), lc_half_lines)
+            np.add.at(cnt_l, (ir_b, ith_b), 1.0)
+            populated = cnt_l > 0
+            if np.any(populated):
+                traced_used = True
+                l_traced = np.where(populated, acc_l / np.maximum(cnt_l, 1.0), l_par_tube)
+                # Smooth sparse stochastic bins while preserving traced X-point long-L_c fingers
+                l_par_tube = 0.65 * l_traced + 0.35 * l_par_tube
+
+    a_parallel_m2 = max(wetted_area_ref_m2 * max(incidence_sin, 0.01), 0.01)
+    q_in_avg = max(float(power_crossing_w), 1.0e5) / a_parallel_m2
+
+    lam_q0 = max(np.sqrt(chi_perp_m2_s * l_half / 4.0e4), 0.012)
+    radial_env = np.exp(-r_grid / (1.35 * lam_q0))[:, None, None]
+    te = np.maximum(85.0 * radial_env * (1.0 - 0.45 * (s_par[None, None, :] / l_half) ** 2), 1.5)
+    ne = np.maximum(n_separatrix_m3 * (radial_env**0.75) * (1.0 + 0.6 * (s_par[None, None, :] / l_half)), 2.0e17)
+    rad_w_m3 = np.zeros_like(te)
+
+    f_sense = 1 if int(field_sense) >= 0 else -1
+    kappa_0 = 2000.0
+    gamma_sheath = 7.0
+
+    for _ in range(18):
+        dte_dr = -np.gradient(te, dr, axis=0)
+        er_sol = 2.8 * dte_dr
+        v_exb_pol = f_sense * er_sol / max(b0_t, 0.5)
+        drift_asym = float(np.clip(f_sense * 0.14 * np.mean(np.abs(v_exb_pol)) / 1800.0, -0.28, 0.28))
+        pol_load_factor = 1.0 + drift_asym * sin_th[:, :, 0]
+
+        ne_tau = 2.0e16
+        lz = kinetics.cooling_rate(te, ne_tau=ne_tau)
+        c_enrich = carbon_fraction * (1.0 + 0.65 * x_point_weight * (1.0 - 0.5 * (s_par[None, None, :] / l_half)))
+        rad_w_m3 = np.minimum((ne**2) * c_enrich * lz, 4.5e8)
+
+        q_rad_shell = np.exp(-r_grid / (1.15 * lam_q0))
+        q_rad_shell /= max(float(np.mean(q_rad_shell)), 1.0e-9)
+        q_upstream_2d = q_in_avg * q_rad_shell[:, None] * pol_load_factor * (0.82 + 0.36 * (1.0 - x_point_weight[:, :, 0]))
+
+        for _ in range(3):
+            lap_th = np.roll(q_upstream_2d, 1, axis=1) - 2.0 * q_upstream_2d + np.roll(q_upstream_2d, -1, axis=1)
+            lap_r = np.zeros_like(q_upstream_2d)
+            lap_r[1:-1, :] = q_upstream_2d[:-2, :] - 2.0 * q_upstream_2d[1:-1, :] + q_upstream_2d[2:, :]
+            q_upstream_2d = np.maximum(
+                q_upstream_2d + 0.14 * lap_th + 0.10 * lap_r,
+                0.02 * q_in_avg,
+            )
+
+        rad_int_2d = np.sum(rad_w_m3, axis=2) * ds_par * (l_par_tube / l_half)
+        tu_2d = np.maximum(((3.5 * q_upstream_2d * l_par_tube / kappa_0) + (2.0**3.5)) ** (2.0 / 7.0), 4.0)
+        nu_2d = np.maximum(n_separatrix_m3 * np.exp(-r_grid / (1.55 * lam_q0))[:, None] * (1.0 + 0.15 * x_point_weight[:, :, 0]), 2.0e17)
+        lengyel_cap = 4.2e-33 * ((nu_2d * tu_2d) ** 2) * carbon_fraction * (1.0 + 0.55 * x_point_weight[:, :, 0])
+        total_loss_par = np.maximum(rad_int_2d, lengyel_cap)
+        f_rad_tube = np.clip(total_loss_par / np.maximum(q_upstream_2d, 1.0e3), 0.0, 0.97)
+        q_target_par = q_upstream_2d * (1.0 - f_rad_tube)
+
+        p_up = nu_2d * tu_2d
+        # CX + H2/H2+ MAR volumetric momentum/ion sink below 5 eV enhances pressure drop
+        f_mom = np.clip(1.0 - 0.75 * np.exp(-np.maximum(te[:, :, -1], 0.4) / 3.9), 0.20, 1.0)
+        tt_new = np.clip(
+            ((2.0 * q_target_par / np.maximum(gamma_sheath * ELEMENTARY_CHARGE * f_mom * p_up, 1.0e-6)) ** 2)
+            * (PROTON_MASS / (2.0 * ELEMENTARY_CHARGE)),
+            0.45,
+            140.0,
+        )
+
+        s_frac = (s_par / l_half)[None, None, :]
+        te_3d_new = ((tu_2d[:, :, None] ** 3.5) * (1.0 - s_frac) + (tt_new[:, :, None] ** 3.5) * s_frac) ** (2.0 / 7.0)
+        ne_3d_new = np.maximum(nu_2d[:, :, None] * tu_2d[:, :, None] / np.maximum(te_3d_new, 0.45), 2.0e17)
+        det_tube = (tt_new < 5.0)[:, :, None]
+        te_3d_new = np.where(
+            det_tube & (x_point_weight > 0.65),
+            np.maximum(0.65 * te_3d_new, 0.8),
+            te_3d_new,
+        )
+        te = 0.55 * te + 0.45 * te_3d_new
+        ne = 0.55 * ne + 0.45 * ne_3d_new
+
+    q_surf_2d = q_target_par * max(incidence_sin, 0.01)
+    tot_rad_share = float(np.average(f_rad_tube, weights=q_upstream_2d))
+    p_conducted_tot = max(power_crossing_w * (1.0 - tot_rad_share), 0.04 * power_crossing_w)
+    raw_surf_int = float(np.mean(q_surf_2d)) * wetted_area_ref_m2
+    if raw_surf_int > 0.0:
+        q_surf_2d = q_surf_2d * (p_conducted_tot / raw_surf_int)
+
+    radial_prof = np.max(q_surf_2d, axis=1)
+    peak_q = float(np.max(q_surf_2d))
+    int_width = float(np.sum(radial_prof) * dr / max(float(np.max(radial_prof)), 1.0))
+
+    active_tubes = q_upstream_2d > 0.15 * float(np.max(q_upstream_2d))
+    det_frac = float(np.mean(te[:, :, -1][active_tubes] < 5.0)) if np.any(active_tubes) else 0.0
+
+    xp_mask = (theta_grid >= 2.0 * np.pi / 3.0) & (theta_grid <= 4.0 * np.pi / 3.0)
+    tot_rad_sum = max(float(np.sum(rad_w_m3)), 1.0e-9)
+    xp_rad_frac = float(np.sum(rad_w_m3[:, xp_mask, :]) / tot_rad_sum)
+
+    upper_mask = np.sin(theta_grid) > 0.0
+    lower_mask = np.sin(theta_grid) < 0.0
+    p_upper = float(np.mean(q_surf_2d[:, upper_mask])) if np.any(upper_mask) else 1.0
+    p_lower = float(np.mean(q_surf_2d[:, lower_mask])) if np.any(lower_mask) else 1.0
+    up_lo_ratio = p_upper / max(p_lower, 1.0e-6)
+
+    cs_t = np.sqrt(2.0 * np.maximum(te[:, :, -1], 0.45) * ELEMENTARY_CHARGE / PROTON_MASS)
+    recycled_ions_s = float(np.mean(ne[:, :, -1] * cs_t * max(incidence_sin, 0.01))) * wetted_area_ref_m2
+    dz_throat_m = 0.32 / n_par
+    mc_summary, _ = trace_monte_carlo_neutrals(
+        ne, te, te, dr, dtheta_m, dz_throat_m, recycled_ions_s, n_histories=mc_histories
+    )
+
+    return IslandMeshSOLSolution(
+        radial_offsets_m=r_grid,
+        theta_island_rad=theta_grid,
+        parallel_grid=s_par,
+        electron_temperature_ev=te,
+        density_m3=ne,
+        carbon_radiation_w_m3=rad_w_m3,
+        target_heat_flux_w_m2=q_surf_2d,
+        peak_target_heat_flux_w_m2=peak_q,
+        integral_strike_width_m=int_width,
+        detached_fraction=det_frac,
+        x_point_radiation_fraction=xp_rad_frac,
+        upper_to_lower_power_ratio=float(up_lo_ratio),
+        field_sense=f_sense,
+        traced_mesh_used=traced_used,
+        neutrals=mc_summary,
     )

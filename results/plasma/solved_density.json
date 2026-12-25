@@ -55,6 +55,12 @@
     }
   ],
   "calibrated_pinch_m_s": -0.24768812367958876,
+  "gyrokinetic_quasilinear_pinch": {
+    "radial_pinch_over_diffusivity_per_m": -1.1195265486809676,
+    "predicted_radial_pinch_m_s": -0.22390530973619352,
+    "gas_fuelled_peaking": 1.8315178978464526,
+    "inside_published": true
+  },
   "sources_at_calibrated_pinch": [
     {
       "source_centre_s": 0.95,

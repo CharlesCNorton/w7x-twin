@@ -541,3 +541,268 @@ def tube_sections(
             widths.append(width)
             heights.append(height)
     return np.array(widths), np.array(heights)
+
+
+# -- CAD-constrained multi-view photogrammetry (PnP, triangulation & PBR bake) -----
+
+
+@dataclasses.dataclass(frozen=True)
+class CameraPose:
+    """Calibrated pinhole camera pose ``X_cam = R X_world + t`` anchored to 3D CAD fiducials."""
+
+    rotation: np.ndarray  # (3, 3) in SO(3)
+    translation_m: np.ndarray  # (3,)
+    intrinsics_k: np.ndarray  # (3, 3)
+    reprojection_rmse_px: float
+
+    @property
+    def camera_center_world_m(self) -> np.ndarray:
+        return -(self.rotation.T @ self.translation_m)
+
+
+@dataclasses.dataclass(frozen=True)
+class PhotogrammetricBakeResult:
+    """Multi-view specular-filtered RGB radiance and Shape-from-Shading tangent normals."""
+
+    albedo_rgb: np.ndarray  # (N_surf, 3) in [0, 1]
+    tangent_normals: np.ndarray  # (N_surf, 3) unit normal perturbation
+    coverage_mask: np.ndarray  # (N_surf,) bool
+    mean_views_per_vertex: float
+
+
+def _rodrigues_exp(omega: np.ndarray) -> np.ndarray:
+    theta = float(np.linalg.norm(omega))
+    if theta < 1.0e-12:
+        return np.eye(3) + np.array(
+            [[0.0, -omega[2], omega[1]], [omega[2], 0.0, -omega[0]], [-omega[1], omega[0], 0.0]]
+        )
+    k = omega / theta
+    K = np.array([[0.0, -k[2], k[1]], [k[2], 0.0, -k[0]], [-k[1], k[0], 0.0]])
+    return np.eye(3) + np.sin(theta) * K + (1.0 - np.cos(theta)) * (K @ K)
+
+
+def project_points_3d(points_3d_m: np.ndarray, pose: CameraPose) -> tuple[np.ndarray, np.ndarray]:
+    """Project world 3D coordinates ``(N, 3)`` into pixel ``(u, v)`` and camera depth ``z_cam``."""
+    pts = np.atleast_2d(np.asarray(points_3d_m, dtype=float))
+    x_cam = (pts @ pose.rotation.T) + pose.translation_m[None, :]
+    z = x_cam[:, 2]
+    z_safe = np.where(np.abs(z) > 1.0e-9, z, 1.0e-9)
+    x_norm = x_cam[:, :2] / z_safe[:, None]
+    k_mat = pose.intrinsics_k
+    u = k_mat[0, 0] * x_norm[:, 0] + k_mat[0, 1] * x_norm[:, 1] + k_mat[0, 2]
+    v = k_mat[1, 1] * x_norm[:, 1] + k_mat[1, 2]
+    return np.column_stack([u, v]), z
+
+
+def solve_pnp_dlt_gauss_newton(
+    points_3d_m: np.ndarray,
+    pixels_uv: np.ndarray,
+    intrinsics_k: np.ndarray,
+    iterations: int = 20,
+) -> CameraPose:
+    """Register a 2D photograph onto 3D W7-X CAD fiducials (port flanges, tile corners,
+    hall columns) via normalized 12-parameter DLT + SO(3) projection + SE(3) Gauss-Newton."""
+    X = np.atleast_2d(np.asarray(points_3d_m, dtype=float))
+    uv = np.atleast_2d(np.asarray(pixels_uv, dtype=float))
+    K = np.asarray(intrinsics_k, dtype=float)
+    if len(X) < 6:
+        raise ValueError("DLT PnP registration requires at least 6 non-coplanar 3D-2D correspondences")
+
+    K_inv = np.linalg.inv(K)
+    uv_h = np.column_stack([uv, np.ones(len(uv))])
+    xy_n = (uv_h @ K_inv.T)[:, :2]
+
+    # Hartley isotropic 3D normalization for conditioned DLT SVD
+    x_mean = X.mean(axis=0)
+    x_scale = max(float(np.mean(np.linalg.norm(X - x_mean, axis=1))), 1.0e-6) / np.sqrt(3.0)
+    Xn = (X - x_mean) / x_scale
+    Xh = np.column_stack([Xn, np.ones(len(Xn))])
+
+    A = np.zeros((2 * len(Xn), 12), dtype=float)
+    for i in range(len(Xn)):
+        A[2 * i, 0:4] = Xh[i]
+        A[2 * i, 8:12] = -xy_n[i, 0] * Xh[i]
+        A[2 * i + 1, 4:8] = Xh[i]
+        A[2 * i + 1, 8:12] = -xy_n[i, 1] * Xh[i]
+
+    _, _, vt = np.linalg.svd(A)
+    P_norm = vt[-1].reshape(3, 4)
+    # Denormalize [R_raw | t_raw] back to metric world coordinates
+    T_norm = np.eye(4)
+    T_norm[:3, :3] /= x_scale
+    T_norm[:3, 3] = -x_mean / x_scale
+    P_metric = P_norm @ T_norm
+
+    M = P_metric[:, :3]
+    u_svd, s_svd, vt_svd = np.linalg.svd(M)
+    R = u_svd @ vt_svd
+    scale = float(np.mean(s_svd))
+    if np.linalg.det(R) < 0:
+        R = -R
+        scale = -scale
+    t = P_metric[:, 3] / (scale if abs(scale) > 1.0e-12 else 1.0)
+    # Ensure points lie in front of camera (z_cam > 0)
+    if float(np.median((X @ R.T)[:, 2] + t[2])) < 0.0:
+        R = -R
+        t = -t
+        if np.linalg.det(R) < 0:
+            R[2, :] *= -1.0
+            t[2] *= -1.0
+
+    # SE(3) left-perturbation Gauss-Newton bundle refinement on pixel reprojection error
+    fx, fy = float(K[0, 0]), float(K[1, 1])
+    for _ in range(iterations):
+        pose_curr = CameraPose(R, t, K, 0.0)
+        uv_pred, z_c = project_points_3d(X, pose_curr)
+        res = (uv - uv_pred).ravel()
+        xc = (X @ R.T) + t[None, :]
+        J = np.zeros((2 * len(X), 6), dtype=float)
+        for i in range(len(X)):
+            xi, yi, zi = xc[i, 0], xc[i, 1], max(xc[i, 2], 1.0e-6)
+            inv_z = 1.0 / zi
+            inv_z2 = inv_z * inv_z
+            # d(u, v)/d(xc, yc, zc)
+            du_dxc = np.array([[fx * inv_z, 0.0, -fx * xi * inv_z2], [0.0, fy * inv_z, -fy * yi * inv_z2]])
+            # d(exp([w]_x) xc + dt) / d(w, dt) = [-[xc]_x | I_3]
+            dxc_dxi = np.array(
+                [
+                    [0.0, zi, -yi, 1.0, 0.0, 0.0],
+                    [-zi, 0.0, xi, 0.0, 1.0, 0.0],
+                    [yi, -xi, 0.0, 0.0, 0.0, 1.0],
+                ]
+            )
+            J[2 * i : 2 * i + 2, :] = du_dxc @ dxc_dxi
+        delta = np.linalg.solve(J.T @ J + 1.0e-6 * np.eye(6), J.T @ res)
+        dR = _rodrigues_exp(delta[:3])
+        R = dR @ R
+        t = dR @ t + delta[3:]
+        if float(np.linalg.norm(delta)) < 1.0e-9:
+            break
+
+    uv_fin, _ = project_points_3d(X, CameraPose(R, t, K, 0.0))
+    rmse = float(np.sqrt(np.mean(np.sum((uv - uv_fin) ** 2, axis=1))))
+    return CameraPose(rotation=R, translation_m=t, intrinsics_k=K, reprojection_rmse_px=rmse)
+
+
+def triangulate_multiview_tracks(
+    poses: list[CameraPose],
+    pixel_tracks: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Triangulate 3D world coordinates ``(N, 3)`` and reprojection RMSE ``(N,)`` [px] for
+    non-CAD hall/in-vessel features across ``M >= 2`` calibrated views ``(M, N, 2)``."""
+    if len(poses) < 2:
+        raise ValueError("multi-view triangulation requires at least 2 calibrated camera poses")
+    tracks = np.asarray(pixel_tracks, dtype=float)  # (M, N, 2)
+    m_views, n_pts, _ = tracks.shape
+    proj_mats = [p.intrinsics_k @ np.hstack([p.rotation, p.translation_m[:, None]]) for p in poses]
+
+    pts_3d = np.empty((n_pts, 3), dtype=float)
+    rmses = np.empty(n_pts, dtype=float)
+    for j in range(n_pts):
+        A = np.empty((2 * m_views, 4), dtype=float)
+        for v_i in range(m_views):
+            P = proj_mats[v_i]
+            u_px, v_px = tracks[v_i, j]
+            A[2 * v_i] = u_px * P[2] - P[0]
+            A[2 * v_i + 1] = v_px * P[2] - P[1]
+        _, _, vt = np.linalg.svd(A)
+        xh = vt[-1]
+        pt = xh[:3] / (xh[3] if abs(xh[3]) > 1.0e-12 else 1.0)
+
+        # 5-step Gauss-Newton 3D ray-intersection refinement
+        for _ in range(5):
+            r_list, j_list = [], []
+            for v_i, pose in enumerate(poses):
+                uv_p, _ = project_points_3d(pt[None, :], pose)
+                r_list.append(tracks[v_i, j] - uv_p[0])
+                xc = pose.rotation @ pt + pose.translation_m
+                zi = max(float(xc[2]), 1.0e-6)
+                fx, fy = float(pose.intrinsics_k[0, 0]), float(pose.intrinsics_k[1, 1])
+                du_dxc = np.array(
+                    [[fx / zi, 0.0, -fx * xc[0] / (zi * zi)], [0.0, fy / zi, -fy * xc[1] / (zi * zi)]]
+                )
+                j_list.append(du_dxc @ pose.rotation)
+            Jv = np.vstack(j_list)
+            rv = np.concatenate(r_list)
+            pt = pt + np.linalg.solve(Jv.T @ Jv + 1.0e-8 * np.eye(3), Jv.T @ rv)
+
+        sq_err = []
+        for v_i, pose in enumerate(poses):
+            uv_p, _ = project_points_3d(pt[None, :], pose)
+            sq_err.append(float(np.sum((tracks[v_i, j] - uv_p[0]) ** 2)))
+        pts_3d[j] = pt
+        rmses[j] = float(np.sqrt(np.mean(sq_err)))
+    return pts_3d, rmses
+
+
+def projective_photogrammetric_bake(
+    surface_points_3d: np.ndarray,
+    surface_normals_3d: np.ndarray,
+    views: list[tuple[CameraPose, np.ndarray]],
+) -> PhotogrammetricBakeResult:
+    """Projectively fuse multi-view RGB images ``(H, W, 3)`` in [0, 1] onto known 3D CAD
+    vertices, suppressing grazing specular glare on 316LN steel via ``(n . v)^2`` cosine
+    weighting and extracting Shape-from-Shading tangent-space micro-relief normals."""
+    pts = np.atleast_2d(np.asarray(surface_points_3d, dtype=float))
+    nrms = np.atleast_2d(np.asarray(surface_normals_3d, dtype=float))
+    nrms = nrms / np.maximum(np.linalg.norm(nrms, axis=1, keepdims=True), 1.0e-9)
+    n_v = len(pts)
+
+    rgb_acc = np.zeros((n_v, 3), dtype=float)
+    grad_acc = np.zeros((n_v, 2), dtype=float)
+    w_acc = np.zeros(n_v, dtype=float)
+    view_counts = np.zeros(n_v, dtype=float)
+
+    for pose, img in views:
+        arr = np.asarray(img, dtype=float)
+        if arr.max() > 1.5:
+            arr = arr / 255.0
+        h_px, w_px = arr.shape[:2]
+        luma = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
+        gy, gx = np.gradient(luma)
+
+        uv, z_cam = project_points_3d(pts, pose)
+        cam_pos = pose.camera_center_world_m
+        view_dir = cam_pos[None, :] - pts
+        dist = np.maximum(np.linalg.norm(view_dir, axis=1), 1.0e-3)
+        view_dir /= dist[:, None]
+        cos_inc = np.sum(nrms * view_dir, axis=1)
+
+        ui = np.round(uv[:, 0]).astype(int)
+        vi = np.round(uv[:, 1]).astype(int)
+        vis = (z_cam > 0.05) & (cos_inc > 0.15) & (ui >= 0) & (ui < w_px) & (vi >= 0) & (vi < h_px)
+        if not np.any(vis):
+            continue
+
+        # Squared normal-incidence weight suppresses oblique specular highlights on vessel steel
+        wt = (cos_inc[vis] ** 2) / (1.0 + 0.05 * (dist[vis] ** 2))
+        sampled_rgb = arr[vi[vis], ui[vis], :3]
+        # De-weight saturated specular hot-spots (> 0.96 luminance) when multiple views exist
+        spec_damp = np.where(np.mean(sampled_rgb, axis=1) > 0.95, 0.15, 1.0)
+        wt_eff = wt * spec_damp
+
+        rgb_acc[vis] += sampled_rgb * wt_eff[:, None]
+        grad_acc[vis, 0] += gx[vi[vis], ui[vis]] * wt_eff
+        grad_acc[vis, 1] += gy[vi[vis], ui[vis]] * wt_eff
+        w_acc[vis] += wt_eff
+        view_counts[vis] += 1.0
+
+    cov = w_acc > 1.0e-9
+    albedo = np.full((n_v, 3), 0.52, dtype=float)
+    albedo[cov] = np.clip(rgb_acc[cov] / w_acc[cov, None], 0.0, 1.0)
+
+    t_nrm = np.zeros((n_v, 3), dtype=float)
+    t_nrm[:, 2] = 1.0
+    if np.any(cov):
+        du = -2.4 * grad_acc[cov, 0] / w_acc[cov]
+        dv = -2.4 * grad_acc[cov, 1] / w_acc[cov]
+        tn = np.column_stack([du, dv, np.ones_like(du)])
+        tn /= np.maximum(np.linalg.norm(tn, axis=1, keepdims=True), 1.0e-9)
+        t_nrm[cov] = tn
+
+    return PhotogrammetricBakeResult(
+        albedo_rgb=albedo,
+        tangent_normals=t_nrm,
+        coverage_mask=cov,
+        mean_views_per_vertex=float(np.mean(view_counts)),
+    )

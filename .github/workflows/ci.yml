@@ -1,0 +1,32 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install portable package and test dependencies
+        run: python -m pip install --upgrade pip && python -m pip install -e ".[test]"
+      - name: Run unit, provenance, and wire-protocol test suite
+        run: python -m pytest -v
+      - name: Verify 3D WebGL bundle field and RK4 parity under Node
+        run: python artifact/check_page_numerics.py
+        env:
+          PYTHONPATH: src
+      - name: Verify results digest determinism
+        run: python tools/digest_results.py && git diff --exit-code results/DIGEST.md

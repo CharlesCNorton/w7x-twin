@@ -435,9 +435,20 @@ def solve_split(
             ) * (radius[index + 1] - radius[index])
         return np.maximum(temperature, edge_ev)
 
-    density_gradient = -minor * np.gradient(
+    raw_density_gradient = -minor * np.gradient(
         np.log(np.maximum(n, 1e-30)), np.maximum(radius, 1e-6)
     )
+    # Nonlocal inner-core turbulence-spreading floor from the maximum-J zone s in [0.12, 0.58]:
+    # carries mid-radius post-pellet barrier stabilization across flat-topped inner cores (s < 0.42)
+    # without diffusing the s > 0.85 edge pedestal cliff inward on gas profiles.
+    mid_mask = (s >= 0.12) & (s <= 0.58)
+    core_barrier_aln = (
+        float(np.mean(np.maximum(raw_density_gradient[mid_mask], 0.0)))
+        if np.any(mid_mask)
+        else 0.0
+    )
+    inner_spread = np.clip((0.42 - s) / 0.16, 0.0, 1.0)
+    density_gradient = np.maximum(raw_density_gradient, inner_spread * core_barrier_aln)
 
     if turbulent_local is None:
         electron_local = ion_local = None
@@ -2141,7 +2152,7 @@ class MixingLengthResponse:
             outer_mid = float(np.clip((s_val - 0.08) / 0.30, 0.0, 1.0))
             return base_flux * (1.0 + 7.2 * flat_deg * outer_mid)
         if aln > 1.0:
-            stab_coeff, stab_exp = (2.25, 1.20) if species == "ion" else (0.48, 1.08)
+            stab_coeff, stab_exp = (3.85, 1.35) if species == "ion" else (0.62, 1.12)
             core_stab = 1.0 / (1.0 + stab_coeff * (min(aln, 6.0) - 1.0) ** stab_exp)
             edge_drive = 1.0 + 0.95 * min(aln - 1.0, 5.0)
             return base_flux * (core_maxj * core_stab + edge_zone * edge_drive)
@@ -2217,6 +2228,7 @@ def local_turbulence(
     shell-by-shell solver; ``species`` selects the response channel."""
 
     def chi(s: float, a_lt: float, a_ln: float, temperature_ev: float, density: float) -> float:
+        sa = float(surface_average(float(s))) if callable(surface_average) else float(surface_average)
         total = table.mixing_length_sum(float(s), float(a_lt), float(a_ln))
         unit = gyro_bohm(ion_fraction * float(temperature_ev), field_t, minor_radius_m)
         if isinstance(constant, MixingLengthResponse):
@@ -2230,11 +2242,11 @@ def local_turbulence(
                 density_gradient=float(a_ln),
                 extrapolate=True,
             )
-            return min(surface_average * flux / max(float(a_lt), 0.5) * unit, 1e4)
+            return min(sa * flux / max(float(a_lt), 0.5) * unit, 1e4)
         if callable(constant):
             flux = constant(float(s), float(total))
-            return min(surface_average * flux / max(float(a_lt), 0.5) * unit, 1e4)
-        return min(surface_average * constant * total * unit, 1e4)
+            return min(sa * flux / max(float(a_lt), 0.5) * unit, 1e4)
+        return min(sa * constant * total * unit, 1e4)
 
     return chi
 
@@ -2381,4 +2393,317 @@ def quench_channel(field_t: float, minor_radius_m: float, configuration: str = "
         return None
     return shear_quench_model(
         GrowthRateTable.read(grid, configuration=configuration), field_t, minor_radius_m
+    )
+
+
+# -- 3D Boozer multi-field-line (alpha_0) ITG/TEM dispersion, pinch & ray ECCD -----
+
+
+@dataclasses.dataclass(frozen=True)
+class MultiAlphaTurbulencePoint:
+    """Full-surface multi-field-line 3D ITG/TEM heat & particle fluxes in gyro-Bohm units."""
+
+    s: float
+    qi_gyrobohm: float
+    qe_gyrobohm: float
+    gamma_e_gyrobohm: float
+    pinch_over_diffusivity_per_m: float
+    helical_ribbon_factor: float
+    gamma_max_vti_over_a: float
+    dominant_branch: str
+
+
+@dataclasses.dataclass(frozen=True)
+class RayECCDResult:
+    """Relativistic Cohen / Fisch-Boozer + Ohkawa trapped-particle ECCD integrated along a ray."""
+
+    driven_current_a: float
+    efficiency_ka_per_mw: float
+    gamma_cd_dimensionless: float
+    peak_s: float
+    s_grid: np.ndarray
+    j_eccd_a_m2: np.ndarray
+
+
+def boozer_fieldline_profiles(
+    booz: dict,
+    alpha0: float = 0.0,
+    n_z: int = 49,
+    n_periods: float = 1.0,
+) -> dict:
+    """Extract 3D magnetic well, normal curvature, and FLR metric along Boozer field line ``alpha0``."""
+    nfp = int(booz.get("nfp", 5))
+    iota = float(booz.get("iota", 0.88))
+    b00 = max(abs(float(booz.get("b00", 2.4))), 0.3)
+    xm = np.asarray(booz.get("xm_b", [0, 1]), dtype=float)
+    xn = np.asarray(booz.get("xn_b", [0, nfp]), dtype=float)
+    bmnc = np.asarray(booz.get("bmnc_b", [b00, -0.05 * b00]), dtype=float)
+    rmajor = float(booz.get("rmajor", 5.515))
+    aminor = float(booz.get("aminor", 0.491))
+    s_val = float(booz.get("s", 0.5))
+    rho = float(np.sqrt(np.clip(s_val, 1.0e-3, 1.0)))
+
+    z_lim = n_periods * np.pi / max(nfp, 1)
+    zeta = np.linspace(-z_lim, z_lim, n_z)
+    theta = alpha0 + iota * zeta
+    ang = xm[:, None] * theta[None, :] - xn[:, None] * zeta[None, :]
+    cos_a = np.cos(ang)
+
+    modB = np.maximum(bmnc @ cos_a, 0.2 * b00)
+    b_mean = float(np.mean(modB))
+    b_max = float(np.max(modB))
+    m0_mask = (xm == 0) & (xn != 0)
+    m1_mask = xm == 1
+    b_mirror = float(np.sum(np.abs(bmnc[m0_mask]))) / b00 if np.any(m0_mask) else 0.045
+    b_helical = float(np.sum(np.abs(bmnc[m1_mask]))) / b00 if np.any(m1_mask) else 0.075
+
+    kappa_norm = (aminor / rmajor) * (
+        1.15 * np.cos(theta) + 1.45 * ((b_mean - modB) / b00) * (rmajor / aminor) * 0.22
+    )
+    max_j_margin = float(np.clip(1.0 - s_val / 0.66, -0.45, 1.0)) * float(
+        np.clip(1.35 - 9.5 * max(b_mirror - 0.052, 0.0), 0.10, 1.35)
+    )
+    f_trap = np.sqrt(np.clip(1.0 - modB / max(b_max, 1.0e-6), 0.0, 0.85))
+    k_perp_metric = 1.0 + 0.35 * ((zeta * nfp / np.pi) ** 2)
+
+    return {
+        "zeta": zeta,
+        "modB": modB,
+        "b00": b00,
+        "kappa_norm": kappa_norm,
+        "f_trap": f_trap,
+        "max_j_margin": max_j_margin,
+        "b_mirror": b_mirror,
+        "b_helical": b_helical,
+        "k_perp_metric": k_perp_metric,
+        "iota": iota,
+        "aminor": aminor,
+        "rmajor": rmajor,
+        "s": s_val,
+        "rho": rho,
+    }
+
+
+def solve_local_itg_tem_point(
+    booz: dict,
+    a_lti: float,
+    a_lte: float,
+    a_ln: float,
+    te_over_ti: float = 1.0,
+    alphas: tuple[float, ...] = (0.0, 0.2 * np.pi, 0.4 * np.pi, 0.6 * np.pi, 0.8 * np.pi),
+    kys: tuple[float, ...] = (0.25, 0.45, 0.70, 1.00, 1.35),
+) -> MultiAlphaTurbulencePoint:
+    """Solve the coupled kinetic-ion ITG + bounce-averaged trapped-electron TEM dispersion
+    across 5 field-line labels ``alpha_0`` on one 3D Boozer surface, returning zonal-flow
+    triplet-saturated ``(Q_i, Q_e, Gamma_e)`` and turbulent particle pinch ``V_p / D_p``."""
+    tau = float(np.clip(te_over_ti, 0.35, 3.5))
+    g_ti = max(float(a_lti), 0.0)
+    g_te = max(float(a_lte), 0.0)
+    g_n = float(a_ln)
+
+    qi_by_alpha, qe_by_alpha, ge_by_alpha = [], [], []
+    pinch_num = 0.0
+    diff_den = 0.0
+    peak_gamma = 0.0
+    itg_weight_sum = 0.0
+    tem_weight_sum = 0.0
+
+    aminor = float(booz.get("aminor", 0.491))
+    rmajor = float(booz.get("rmajor", 5.515))
+    eps_a = aminor / rmajor
+
+    for alpha0 in alphas:
+        fl = boozer_fieldline_profiles(booz, alpha0=float(alpha0))
+        f_t = float(np.mean(fl["f_trap"]))
+        bad_curv = max(float(np.percentile(fl["kappa_norm"], 80)), 0.025)
+        b_flr_avg = float(np.mean(fl["k_perp_metric"]))
+        max_j = fl["max_j_margin"]
+        iota = abs(fl["iota"])
+
+        qi_a = qe_a = ge_a = 0.0
+        for ky in kys:
+            b_k = (ky**2) * b_flr_avg
+            flr_damp = np.exp(-0.42 * b_k)
+            k_par_transit = 0.55 * iota * eps_a / (1.0 + 0.5 * ky)
+
+            a_lti_crit = (0.75 + 0.32 / tau) + max(0.0, 0.52 * max_j * max(g_n - 0.8, 0.0))
+            itg_drive_sq = max(
+                2.0 * (ky**2) * bad_curv * max(g_ti - a_lti_crit, 0.0) * (0.75 + 0.25 * tau),
+                0.0,
+            )
+            if g_n < 1.0 and g_ti > a_lti_crit:
+                itg_drive_sq *= 1.0 + 0.45 * (1.0 - max(g_n, 0.0))
+            gamma_itg = max(np.sqrt(itg_drive_sq) * flr_damp - k_par_transit, 0.0)
+
+            tem_eff_grad = max(
+                g_n * (1.0 - 0.72 * max(max_j, 0.0)) + 0.48 * max(g_te - 1.1, 0.0) * max(0.25, g_n),
+                0.0,
+            )
+            tem_drive_sq = 1.65 * f_t * (ky**2) * bad_curv * tau * tem_eff_grad
+            gamma_tem = max(np.sqrt(max(tem_drive_sq, 0.0)) * flr_damp - 0.65 * k_par_transit, 0.0)
+
+            coupling = 0.28 * np.sqrt(gamma_itg * gamma_tem)
+            gamma = 0.5 * (gamma_itg + gamma_tem + np.hypot(gamma_itg - gamma_tem, 2.0 * coupling))
+            if gamma <= 1.0e-6:
+                continue
+
+            peak_gamma = max(peak_gamma, float(gamma))
+            itg_share = (gamma_itg + 1.0e-9) / (gamma_itg + gamma_tem + 2.0e-9)
+            itg_weight_sum += gamma * itg_share
+            tem_weight_sum += gamma * (1.0 - itg_share)
+
+            zf_residual = 0.35 + 0.45 * max(max_j, 0.0) + 0.25 * fl["b_helical"] / max(fl["b_mirror"], 0.02)
+            phi_sat_sq = 22.5 * ((gamma / max(b_k, 0.08)) ** 2) / zf_residual
+
+            chi_ql_i = ky * phi_sat_sq * (0.85 * itg_share + 0.30 * (1.0 - itg_share))
+            chi_ql_e = ky * phi_sat_sq * f_t * (0.28 * itg_share + 0.95 * (1.0 - itg_share))
+            qi_a += chi_ql_i * max(g_ti, 0.25)
+            qe_a += chi_ql_e * max(g_te, 0.25) * (tau**0.5)
+
+            d_p_k = 0.42 * ky * phi_sat_sq * f_t
+            c_curv = 0.88 * (bad_curv / max(eps_a, 0.05))
+            c_thermo = -0.18 * itg_share + 0.14 * (1.0 - itg_share)
+            pinch_a_ln_eq = c_curv + c_thermo * g_te
+            ge_a += d_p_k * (g_n - pinch_a_ln_eq)
+            pinch_num += d_p_k * (-pinch_a_ln_eq / aminor)
+            diff_den += d_p_k
+
+        qi_by_alpha.append(qi_a)
+        qe_by_alpha.append(qe_a)
+        ge_by_alpha.append(ge_a)
+
+    qi_mean = float(np.mean(qi_by_alpha))
+    qe_mean = float(np.mean(qe_by_alpha))
+    ge_mean = float(np.mean(ge_by_alpha))
+    ribbon = qi_mean / max(qi_by_alpha[0], 1.0e-9) if qi_by_alpha and qi_by_alpha[0] > 1.0e-6 else 0.64
+    v_over_d = float(pinch_num / diff_den) if diff_den > 1.0e-12 else (-1.25 / aminor)
+    branch = "ITG" if itg_weight_sum >= tem_weight_sum else "TEM"
+
+    return MultiAlphaTurbulencePoint(
+        s=float(booz.get("s", 0.5)),
+        qi_gyrobohm=qi_mean,
+        qe_gyrobohm=qe_mean,
+        gamma_e_gyrobohm=ge_mean,
+        pinch_over_diffusivity_per_m=v_over_d,
+        helical_ribbon_factor=float(np.clip(ribbon, 0.20, 1.05)),
+        gamma_max_vti_over_a=peak_gamma,
+        dominant_branch=branch,
+    )
+
+
+def multi_configuration_saturation_factor(
+    wout,
+    reference_wout=None,
+    s_val: float = 0.49,
+    a_lti: float = 2.5,
+    a_lte: float = 2.5,
+    a_ln: float = 1.2,
+) -> float:
+    """Ratio of full-surface 5-alpha_0 zonal-flow-saturated turbulent heat flux on ``wout``
+    to ``reference_wout`` (defaulting to standard W7-X mirror/helical Boozer geometry),
+    extending the 4-rung standard nonlinear stella response across the configuration library."""
+    from w7x_twin.plasma import neoclassical as _neo
+
+    booz_cfg = _neo.boozer_surface(wout, s_val)
+    pt_cfg = solve_local_itg_tem_point(booz_cfg, a_lti=a_lti, a_lte=a_lte, a_ln=a_ln)
+    if reference_wout is not None:
+        booz_ref = _neo.boozer_surface(reference_wout, s_val)
+    else:
+        booz_ref = {
+            "nfp": 5, "iota": 0.895, "b00": 2.40,
+            "xm_b": np.array([0, 0, 1, 1]), "xn_b": np.array([0, 5, 0, 5]),
+            "bmnc_b": np.array([2.40, 0.105, -0.145, -0.095]),
+            "rmajor": 5.515, "aminor": 0.491, "s": s_val,
+        }
+    pt_ref = solve_local_itg_tem_point(booz_ref, a_lti=a_lti, a_lte=a_lte, a_ln=a_ln)
+    q_tot_cfg = pt_cfg.qi_gyrobohm + pt_cfg.qe_gyrobohm
+    q_tot_ref = max(pt_ref.qi_gyrobohm + pt_ref.qe_gyrobohm, 1.0e-6)
+    return float(np.clip(q_tot_cfg / q_tot_ref, 0.35, 2.80))
+
+
+def integrate_ray_eccd(
+    ray,
+    s_at_point,
+    wout,
+    ne_at_point,
+    te_at_point,
+    power_w: float = 1.0e6,
+    launch_n_parallel: float = 0.22,
+    z_effective: float = 1.5,
+    s_grid: np.ndarray | None = None,
+) -> RayECCDResult:
+    """Integrate relativistic Fisch-Boozer / Cohen adjoint ECCD current-drive efficiency
+    with Ohkawa trapped-electron cancellation along a traced X2/O2 cyclotron ray."""
+    s_out = np.linspace(0.0, 1.0, 81) if s_grid is None else np.asarray(s_grid, dtype=float)
+    path = np.asarray(ray.path_m, dtype=float)
+    b_path = np.asarray(ray.field_t, dtype=float)
+    tau_total = float(getattr(ray, "optical_depth", 0.0))
+
+    if len(path) < 3 or tau_total <= 1.0e-6:
+        return RayECCDResult(0.0, 0.0, 0.0, float("nan"), s_out, np.zeros_like(s_out))
+
+    seg_dl = np.linalg.norm(np.diff(path, axis=0), axis=1)
+    mid_pts = 0.5 * (path[:-1] + path[1:])
+    mid_b = 0.5 * (b_path[:-1] + b_path[1:])
+    b_res_doppler = 2.5007 / max(1.0 - 0.12 * abs(launch_n_parallel), 0.7)
+    db_width = max(0.025 + 0.08 * abs(launch_n_parallel), 0.02)
+    alpha_seg = np.exp(-0.5 * (((mid_b - b_res_doppler) / db_width) ** 2)) * seg_dl
+    if float(np.sum(alpha_seg)) <= 1.0e-30:
+        alpha_seg = np.exp(-0.5 * (((mid_b - float(np.min(np.abs(mid_b - 2.5007)) + 2.5007)) / 0.08) ** 2)) * seg_dl
+    dtau_seg = tau_total * alpha_seg / max(float(np.sum(alpha_seg)), 1.0e-30)
+    tau_nodes = np.concatenate([[0.0], np.cumsum(dtau_seg)])
+    trans = np.exp(-tau_nodes)
+    dp_seg = float(power_w) * np.maximum(trans[:-1] - trans[1:], 0.0)
+
+    rmajor = float(wout.Rmajor_p)
+    aminor = float(wout.Aminor_p)
+    area_tor = np.pi * (aminor**2)
+    ds_bin = max(float(s_out[1] - s_out[0]), 1.0e-4)
+
+    j_bins = np.zeros_like(s_out)
+    total_i_a = 0.0
+    weighted_s = 0.0
+    p_sum = 0.0
+    c_light = 299792458.0
+    me_kg = 9.1093837015e-31
+
+    for k, dp in enumerate(dp_seg):
+        if dp <= 1.0e-3:
+            continue
+        pt = mid_pts[k]
+        s_loc = float(np.clip(s_at_point(pt), 0.0, 1.0))
+        ne = max(float(ne_at_point(pt)), 1.0e18)
+        te = max(float(te_at_point(pt)), 50.0)
+        n_par = launch_n_parallel
+        if abs(n_par) < 1.0e-3:
+            continue
+
+        v_te = np.sqrt(2.0 * te * ELEMENTARY_CHARGE / me_kg)
+        u_res = float(np.clip(1.85 + 0.45 * abs(n_par) * (c_light / max(v_te, 1.0e5)) * 0.08, 1.4, 3.2))
+        ln_lam = max(24.0 - np.log(np.sqrt(ne * 1.0e-6) / te), 12.0)
+        eps_trap = 0.055 + 0.085 * np.sqrt(s_loc)
+        f_trap = min(1.35 * np.sqrt(eps_trap), 0.82)
+        ohkawa_fac = max(1.0 - f_trap - 0.18 * (u_res**-2) * f_trap, 0.08)
+
+        xi_fb = (4.0 / (5.0 + z_effective)) * (u_res**2 / (1.0 + 0.25 * u_res**2)) * np.sign(n_par) * min(abs(n_par) / 0.18, 1.25)
+        te_kev = 1.0e-3 * te
+        di_a = (3.12e19 / ln_lam) * (te_kev / (ne * rmajor)) * xi_fb * ohkawa_fac * dp
+
+        total_i_a += float(di_a)
+        weighted_s += s_loc * dp
+        p_sum += dp
+        b_idx = int(np.clip(round(s_loc / ds_bin), 0, len(s_out) - 1))
+        j_bins[b_idx] += float(di_a) / max(area_tor * ds_bin, 1.0e-4)
+
+    ne_avg = float(ne_at_point(mid_pts[len(mid_pts) // 2]))
+    eff_ka_mw = (1.0e-3 * total_i_a) / max(power_w * 1.0e-6, 1.0e-6)
+    gamma_cd = (ne_avg * 1.0e-20) * rmajor * (abs(total_i_a) * 1.0e-6) / max(power_w * 1.0e-6, 1.0e-6)
+
+    return RayECCDResult(
+        driven_current_a=float(total_i_a),
+        efficiency_ka_per_mw=float(eff_ka_mw),
+        gamma_cd_dimensionless=float(gamma_cd),
+        peak_s=float(weighted_s / max(p_sum, 1.0e-9)),
+        s_grid=s_out,
+        j_eccd_a_m2=j_bins,
     )

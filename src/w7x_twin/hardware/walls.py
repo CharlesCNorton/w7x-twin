@@ -480,3 +480,129 @@ def build_component_set(
                 contours[slot].append((index, r_values[cut], z_values[cut]))
 
     return ComponentSet(names=names, contours=contours, period=period)
+
+
+# -- actively water-cooled HHF CuCrZr/CFC divertor thermo-hydraulics ---------------
+
+
+@dataclasses.dataclass(frozen=True)
+class DivertorHydraulicsResult:
+    """Steady and pulse-integrated thermo-hydraulic state of the 10 W7-X HHF divertor units."""
+
+    inlet_pressure_mpa: float
+    inlet_temperature_c: float
+    coolant_velocity_m_s: float
+    total_mass_flow_kg_s: float
+    pressure_drop_mpa: float
+    outlet_temperature_peak_module_c: float
+    calorimetry_delta_t_mean_c: float
+    calorimetry_power_mw: float
+    cfc_surface_peak_c: float
+    cucrzr_interface_peak_c: float
+    wall_superheat_c: float
+    boiling_regime: str
+    critical_heat_flux_mw_m2: float
+    chf_safety_margin: float
+    interlock_tripped: bool
+
+
+def solve_divertor_hydraulics(
+    peak_heat_flux_w_m2: float,
+    total_divertor_power_w: float,
+    inlet_pressure_mpa: float = 2.50,
+    inlet_temperature_c: float = 35.0,
+    coolant_velocity_m_s: float = 10.0,
+    swirl_tape_twist_ratio: float = 2.0,
+    tube_inner_diameter_m: float = 0.012,
+    heated_channel_length_m: float = 0.52,
+    channels_per_unit: int = 12,
+    num_units: int = 10,
+    module_peaking_factor: float = 1.07,
+) -> DivertorHydraulicsResult:
+    """Solve 1D thermo-hydraulic coolant balance, Manglik-Bergles + Thom subcooled nucleate
+    boiling wall temperature, Tong-75 swirl-tube CHF margin, and cooling-water calorimetry
+    across the 10 actively cooled W7-X HHF CuCrZr/CFC target units (Boscary et al., Fusion
+    Eng. Des. 86, 572, 2011)."""
+    q_surf = max(float(peak_heat_flux_w_m2), 0.0)
+    p_tot_w = max(float(total_divertor_power_w), 0.0)
+    p_mpa = max(float(inlet_pressure_mpa), 0.5)
+    t_in = float(inlet_temperature_c)
+    v_w = max(float(coolant_velocity_m_s), 1.0)
+    d_in = max(float(tube_inner_diameter_m), 4.0e-3)
+    y_twist = max(float(swirl_tape_twist_ratio), 1.2)
+
+    rho_w = 988.0
+    cp_w = 4184.0
+    mu_w = 5.47e-4
+    k_w = 0.644
+    pr_w = cp_w * mu_w / k_w
+
+    tape_th = 0.0008
+    area_ch = 0.25 * np.pi * (d_in**2) - tape_th * d_in
+    d_hyd = d_in / (1.0 + 2.0 / np.pi)
+    v_swirl = v_w * float(np.sqrt(1.0 + (np.pi / (2.0 * y_twist)) ** 2))
+
+    mdot_channel = rho_w * v_w * area_ch
+    mdot_total = mdot_channel * channels_per_unit * num_units
+
+    dt_mean = p_tot_w / max(mdot_total * cp_w, 1.0)
+    dt_peak_unit = dt_mean * max(float(module_peaking_factor), 1.0)
+    t_out_peak = t_in + dt_peak_unit
+    t_bulk_hot = t_in + 0.75 * dt_peak_unit
+
+    re_d = rho_w * v_w * d_hyd / mu_w
+    f_smooth = 0.3164 * (re_d**-0.25)
+    f_swirl = f_smooth * 2.75 * (y_twist**-0.406)
+    dp_pa = f_swirl * (heated_channel_length_m / d_hyd) * 0.5 * rho_w * (v_swirl**2) + 1.8 * 0.5 * rho_w * (v_w**2)
+    dp_mpa = 1.0e-6 * float(dp_pa)
+
+    t_sat_c = float(179.88 * (p_mpa**0.239))
+    swirl_nu_fac = 1.0 + 0.769 / y_twist
+    h_sp = (k_w / d_hyd) * 0.023 * (re_d**0.8) * (pr_w**0.4) * swirl_nu_fac
+
+    q_wall = 1.42 * q_surf
+    t_wall_sp = t_bulk_hot + q_wall / max(h_sp, 100.0)
+
+    if t_wall_sp <= t_sat_c or q_wall <= 1.0e3:
+        t_wall_inner = t_wall_sp
+        superheat = max(t_wall_inner - t_sat_c, 0.0)
+        regime = "single_phase_forced_convection"
+    else:
+        dt_thom = 22.5 * ((q_wall * 1.0e-6) ** 0.5) * float(np.exp(-p_mpa / 8.7))
+        t_wall_boil = t_sat_c + dt_thom
+        t_wall_inner = min(t_wall_sp, t_wall_boil)
+        superheat = max(t_wall_inner - t_sat_c, 0.0)
+        regime = "subcooled_nucleate_boiling" if t_wall_inner < t_wall_sp else "single_phase_forced_convection"
+
+    r_cucrzr = 0.0015 / 320.0 + 0.0005 / 350.0
+    r_cfc = 0.0060 / 255.0
+    t_cucrzr_if = t_wall_inner + 1.18 * q_surf * r_cucrzr
+    t_cfc_surf = t_cucrzr_if + q_surf * r_cfc
+
+    subcooling_k = max(t_sat_c - t_bulk_hot, 5.0)
+    q_chf_mw = (
+        11.8
+        * ((v_swirl / 10.0) ** 0.50)
+        * (1.0 + 0.0115 * subcooling_k)
+        * ((8.0e-3 / d_hyd) ** 0.25)
+    )
+    chf_margin = q_chf_mw / max(q_surf * 1.0e-6, 1.0e-4)
+    tripped = bool(t_cfc_surf > 1200.0 or t_cucrzr_if > 450.0 or (q_surf > 1.0e5 and chf_margin < 1.4))
+
+    return DivertorHydraulicsResult(
+        inlet_pressure_mpa=p_mpa,
+        inlet_temperature_c=t_in,
+        coolant_velocity_m_s=v_w,
+        total_mass_flow_kg_s=float(mdot_total),
+        pressure_drop_mpa=dp_mpa,
+        outlet_temperature_peak_module_c=float(t_out_peak),
+        calorimetry_delta_t_mean_c=float(dt_mean),
+        calorimetry_power_mw=1.0e-6 * float(mdot_total * cp_w * dt_mean),
+        cfc_surface_peak_c=float(t_cfc_surf),
+        cucrzr_interface_peak_c=float(t_cucrzr_if),
+        wall_superheat_c=float(superheat),
+        boiling_regime=regime,
+        critical_heat_flux_mw_m2=float(q_chf_mw),
+        chf_safety_margin=float(chf_margin),
+        interlock_tripped=tripped,
+    )

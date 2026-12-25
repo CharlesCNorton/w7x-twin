@@ -9,15 +9,24 @@
     "vessel": "864272f7575e",
     "components": "105f4d7749eb"
   },
+  "equilibrium_rom_22circuit": {
+    "training_snapshots": 32,
+    "pod_modes_retained": 20,
+    "explained_variance_fraction": 1.0,
+    "lcfs_rms_error_mm": 0.8595268500798434,
+    "iota_edge_rms_error": 0.0013910219991532169,
+    "axis_r_rms_error_mm": 0.17166694753642517,
+    "inference_latency_ms": 0.12609037499942133
+  },
   "vmec_calibrated_plant": {
-    "minor_radius_m": 0.4907361913444123,
-    "major_radius_m": 5.515361271124851,
-    "b0_t": 2.3600346821992972,
-    "volume_m3": 26.218019503068444,
-    "iota_two_thirds": 0.9087378024925817,
-    "iota_edge_vac": 0.9538348824063541,
-    "diota_dw_per_mj": -0.000371578469521862,
-    "diota_di_per_ka": -0.0021749713284332063,
+    "minor_radius_m": 0.490736174286159,
+    "major_radius_m": 5.515362579940555,
+    "b0_t": 2.3600361066421316,
+    "volume_m3": 26.21802390199655,
+    "iota_two_thirds": 0.9087480583767196,
+    "iota_edge_vac": 0.9538381245456676,
+    "diota_dw_per_mj": -0.0003892596253936409,
+    "diota_di_per_ka": -0.002175342442119499,
     "diota_dplanar_per_ka": -0.0086,
     "dstrike_diota_m": 4.48,
     "strike_ref_m": 0.799,
@@ -27,24 +36,89 @@
     "carbon_fraction": 0.018,
     "ti_over_te": 0.68
   },
+  "codac_realtime_bus": {
+    "iterations": 200,
+    "sensor_frame_bytes": 540,
+    "actuator_frame_bytes": 212,
+    "mmap_median_us": 25.798000024224166,
+    "mmap_p99_us": 34.39299005094648,
+    "udp_roundtrip_median_us": 61.86450002587662,
+    "udp_roundtrip_p99_us": 76.39417011887416,
+    "sequence_gaps": 0
+  },
+  "c99_compiled_kernel": {
+    "active": true,
+    "pde_38batch_jacobian_us": 170.7492499986074
+  },
+  "cuda_vmecpp_integration": {
+    "vmecpp_installed": true,
+    "cuda_mhd": true,
+    "cuda_batch": true,
+    "cuda_nestor_enabled": true,
+    "mgrid_netcdf_ready": true,
+    "warp_packed_ntheta": 30,
+    "even_radial_pair_ns": [
+      25,
+      51
+    ],
+    "two_rate_async_supervisor": {
+      "fast_tick_median_us": 1244.6214999499716,
+      "fast_tick_p99_us": 19572.48550004557,
+      "hot_restart_vmec_anchor_ms": 1496.3749049998114,
+      "completed_vmec_anchors": 1,
+      "iota_bias_correction": -9.286280595111052e-05
+    }
+  },
   "realtime_ekf_benchmark": {
     "steps": 1000,
     "dt_s": 0.01,
-    "latency_ms_per_step": 0.4389554399967892,
-    "max_realtime_rate_hz": 2278.135566578955,
-    "stored_energy_rmse_kj": 4.191260109294178,
-    "toroidal_current_rmse_a": 30.55281815416895,
-    "confinement_multiplier_rmse": 0.046926435247225215,
-    "median_nees_4dof": 1.411286738099721
+    "latency_ms_per_step": 0.299402045999841,
+    "max_realtime_rate_hz": 3339.9905356709924,
+    "stored_energy_rmse_kj": 4.191272363056838,
+    "toroidal_current_rmse_a": 30.552676650805896,
+    "confinement_multiplier_rmse": 0.04692648087883177,
+    "median_nees_4dof": 1.411285710529678
+  },
+  "raptor_37state_pde_observer": {
+    "states": 37,
+    "radial_shells": 12,
+    "live_rom_geometry_coupled": true,
+    "assimilated_spatial_channels": 131,
+    "steps": 400,
+    "dt_s": 0.01,
+    "latency_ms_per_step": 0.6847751699996252,
+    "max_realtime_rate_hz": 1460.333323710536,
+    "te_profile_rmse_ev": 5.384318609064628,
+    "ti_profile_rmse_ev": 5.613966540072512,
+    "ne_profile_rmse_19m3": 0.012718393738959813,
+    "toroidal_current_rmse_a": 89.00717886203613,
+    "pellet_core_ti0_pre_kev": 3.2848006269515766,
+    "pellet_core_ti0_peak_kev": 4.556536584196193
   },
   "closed_loop_strike_control": {
     "duration_s": 60.0,
-    "uncontrolled_excursion_mm": 118.1709476622057,
-    "controlled_excursion_mm": 1.8331383913513521,
-    "excursion_suppression_ratio": 64.4637351002684,
-    "peak_counter_eccd_ka": 12.698649263849239,
-    "peak_planar_trim_ka_per_turn": 0.08685363036690508,
-    "final_uncontrolled_current_ka": -12.284729719965759,
-    "final_controlled_current_ka": -0.1562303247338568
+    "configuration_ramp_iota_vac_range": [
+      0.9538320566972399,
+      0.9584185304842622
+    ],
+    "uncontrolled_excursion_mm": 136.70368154397937,
+    "controlled_excursion_mm": 1.8150879901185357,
+    "excursion_suppression_ratio": 75.31518157147403,
+    "peak_counter_eccd_ka": 12.690993258922218,
+    "peak_planar_trim_ka_per_turn": 0.24469879051472027,
+    "final_uncontrolled_current_ka": -12.284790342518722,
+    "final_controlled_current_ka": -0.16389560613613074
+  },
+  "plant_interlock_mpc_control": {
+    "horizon_steps": 8,
+    "post_settling_excursion_mm": 3.482796802298349,
+    "excursion_suppression_ratio": 39.251121815021364,
+    "peak_planar_slew_a_s": 220.0000000000002,
+    "slew_limit_a_s": 220.0,
+    "peak_planar_bus_voltage_v": 39.600017716688384,
+    "voltage_limit_v": 45.0,
+    "peak_nbti_quench_fraction": 0.23936798258495337,
+    "quench_fraction_limit": 0.85,
+    "x2_cutoff_interlock_trips": 22
   }
 }

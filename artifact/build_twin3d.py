@@ -27,9 +27,10 @@ FONTS = HERE / "_fonts.css"
 #: Names the page takes from the library.
 USED = (
     "WebGLRenderer Scene Color FogExp2 PerspectiveCamera AmbientLight DirectionalLight "
-    "Plane Vector3 Group BufferGeometry BufferAttribute Line LineBasicMaterial Mesh "
-    "MeshStandardMaterial MeshPhysicalMaterial DoubleSide BackSide Points PointsMaterial "
-    "Spherical MathUtils Box3 Sphere"
+    "PointLight Plane Vector3 Group BufferGeometry BufferAttribute Line LineBasicMaterial "
+    "Mesh MeshStandardMaterial MeshPhysicalMaterial DoubleSide BackSide Points PointsMaterial "
+    "Spherical MathUtils Box3 Sphere CylinderGeometry BoxGeometry PlaneGeometry RingGeometry "
+    "SphereGeometry CanvasTexture RepeatWrapping Euler"
 ).split()
 
 FAMILIES = (("Barlow+Semi+Condensed", (500, 600)), ("IBM+Plex+Mono", (400,)))

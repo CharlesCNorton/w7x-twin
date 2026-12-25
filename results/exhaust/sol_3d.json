@@ -87,6 +87,46 @@
       "iterations": 45
     }
   ],
+  "island_mesh_5_5_and_mc_neutrals": {
+    "attached_1p5e19": {
+      "peak_target_heat_flux_w_m2": 15101021.677575944,
+      "x_point_radiation_fraction": 0.3786898811009555,
+      "detached_fraction": 0.06666666666666667,
+      "monte_carlo_neutrals": {
+        "histories": 2400,
+        "ionised_core_fraction": 0.67125,
+        "ionised_sol_fraction": 0.21416666666666667,
+        "baffle_pumped_fraction": 0.06875,
+        "molecular_dissociated_fraction": 0.18833333333333332,
+        "mar_recombined_fraction": 0.3095833333333333,
+        "mean_charge_exchanges": 2.9625,
+        "neutral_penetration_m": 0.07259219792216187,
+        "subdivertor_pressure_pa": 0.14242362946796977,
+        "ionisation_loss_w": 179973.36685303427
+      }
+    },
+    "detached_8p0e19": {
+      "peak_target_heat_flux_w_m2": 841897.6415993224,
+      "x_point_radiation_fraction": 0.4349284870171201,
+      "detached_fraction": 1.0,
+      "monte_carlo_neutrals": {
+        "histories": 2400,
+        "ionised_core_fraction": 0.050833333333333335,
+        "ionised_sol_fraction": 0.015,
+        "baffle_pumped_fraction": 0.0475,
+        "molecular_dissociated_fraction": 0.0025,
+        "mar_recombined_fraction": 0.6291666666666667,
+        "mean_charge_exchanges": 78.73,
+        "neutral_penetration_m": 0.06700829847796665,
+        "subdivertor_pressure_pa": 5.420760439984167,
+        "ionisation_loss_w": 2997600.1380822826
+      }
+    },
+    "exb_field_reversal_2p0e19": {
+      "forward_upper_to_lower_ratio": 1.053392632727971,
+      "reversed_upper_to_lower_ratio": 0.8534982859081969
+    }
+  },
   "reference_2e19": {
     "radial_offsets_m": [
       0.0025,

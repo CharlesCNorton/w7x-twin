@@ -36,10 +36,10 @@
     },
     {
       "drive": "the ambipolar radial field",
-      "median_gap": 0.7785346033583267,
-      "worst_gap": 1.5172670391946566,
-      "total_current_a": -9494.832280496803,
-      "share_of_gap_closed": 0.046073060853913717
+      "median_gap": 0.7807650295983874,
+      "worst_gap": 1.5172635078494205,
+      "total_current_a": -9523.361169001026,
+      "share_of_gap_closed": 0.043340152558002054
     },
     {
       "drive": "electron momentum restored",
@@ -50,10 +50,10 @@
     },
     {
       "drive": "all three together",
-      "median_gap": 0.8675221728452143,
-      "worst_gap": 1.3836718493822169,
-      "total_current_a": -6449.149717857982,
-      "share_of_gap_closed": -0.06296209238975803
+      "median_gap": 0.8672074171808146,
+      "worst_gap": 1.383672362593914,
+      "total_current_a": -6472.365535133598,
+      "share_of_gap_closed": -0.06257642692771626
     }
   ],
   "redl_total_current_a": -13572.55046222036,
@@ -78,34 +78,125 @@
     },
     {
       "drive": "D_31 at the ambipolar field",
-      "saturated_a": 220.16233823288948,
+      "saturated_a": 211.98877306183127,
       "internal_redistribution_time_s": 0.38396718494677234,
       "resistive_time_s": 6.255245393279983,
-      "current_at_measured_time_a": 213.73226114356765,
-      "saturated_current_a": 247.88837412588026,
+      "current_at_measured_time_a": 208.96887188262167,
+      "saturated_current_a": 239.93977037025977,
       "within_published_accuracy": false
     }
   ],
+  "fokker_planck_speed_coupled_and_phi1": {
+    "saturated_current_a": -2006.4225745980154,
+    "internal_redistribution_time_s": 0.38396718494677234,
+    "resistive_time_s": 6.255245393279983,
+    "current_at_measured_time_a": -1145.3697284129205,
+    "within_published_accuracy": false,
+    "surfaces": [
+      {
+        "s": 0.1,
+        "radial_field_v_m": -3028.603094689044,
+        "superbanana_gradb_field_equiv_v_m": 6.977233690870519,
+        "phi1_rms_v": 0.0543543924574131,
+        "e_phi1_over_te": 3.102396955573666e-05,
+        "phi1_max_v": 0.1387110808245084,
+        "j_bootstrap_fokker_planck_a_m2": -16841.52257868732,
+        "j_bootstrap_pitch_angle_a_m2": -12894.24746729735,
+        "speed_coupling_enhancement": 1.3061268306972647,
+        "carbon_flux_classical_m2_s": -1.1999800509521877e+17,
+        "carbon_flux_phi1_m2_s": -3101350805304.354,
+        "carbon_flux_total_m2_s": -1.2000110644602408e+17
+      },
+      {
+        "s": 0.25,
+        "radial_field_v_m": -5148.82424086024,
+        "superbanana_gradb_field_equiv_v_m": 35.22817435618057,
+        "phi1_rms_v": 0.04315725927178449,
+        "e_phi1_over_te": 3.8662873540856956e-05,
+        "phi1_max_v": 0.11279342655447852,
+        "j_bootstrap_fokker_planck_a_m2": -8896.93215520395,
+        "j_bootstrap_pitch_angle_a_m2": -2925.179739321894,
+        "speed_coupling_enhancement": 3.041499308779709,
+        "carbon_flux_classical_m2_s": -2.511719905867253e+17,
+        "carbon_flux_phi1_m2_s": -4417826851936.267,
+        "carbon_flux_total_m2_s": -2.5117640841357725e+17
+      },
+      {
+        "s": 0.45,
+        "radial_field_v_m": -4412.117373141295,
+        "superbanana_gradb_field_equiv_v_m": 45.41266952571297,
+        "phi1_rms_v": 0.026041151335412384,
+        "e_phi1_over_te": 4.06837460822272e-05,
+        "phi1_max_v": 0.07107579197113334,
+        "j_bootstrap_fokker_planck_a_m2": 554.8009064309733,
+        "j_bootstrap_pitch_angle_a_m2": 3860.210243243348,
+        "speed_coupling_enhancement": 0.1437229765922878,
+        "carbon_flux_classical_m2_s": -2.58283499994518e+17,
+        "carbon_flux_phi1_m2_s": -4659391755939.212,
+        "carbon_flux_total_m2_s": -2.5828815938627395e+17
+      },
+      {
+        "s": 0.65,
+        "radial_field_v_m": -924.0635291051685,
+        "superbanana_gradb_field_equiv_v_m": 44.51773973515047,
+        "phi1_rms_v": 0.015714924369498173,
+        "e_phi1_over_te": 4.067094663879757e-05,
+        "phi1_max_v": 0.04603322639112203,
+        "j_bootstrap_fokker_planck_a_m2": 5612.26756271299,
+        "j_bootstrap_pitch_angle_a_m2": 3796.0212425993222,
+        "speed_coupling_enhancement": 1.4784605259137051,
+        "carbon_flux_classical_m2_s": -1.1425707184490915e+17,
+        "carbon_flux_phi1_m2_s": -3617709204789.578,
+        "carbon_flux_total_m2_s": -1.1426068955411394e+17
+      },
+      {
+        "s": 0.85,
+        "radial_field_v_m": -1026.5626509451718,
+        "superbanana_gradb_field_equiv_v_m": 36.83813714060835,
+        "phi1_rms_v": 0.0065691592170410784,
+        "e_phi1_over_te": 2.9445621464097394e-05,
+        "phi1_max_v": 0.020804813631416612,
+        "j_bootstrap_fokker_planck_a_m2": 2520.550715787709,
+        "j_bootstrap_pitch_angle_a_m2": 1993.4618062996446,
+        "speed_coupling_enhancement": 1.2644088328265848,
+        "carbon_flux_classical_m2_s": -1.0344361840622592e+17,
+        "carbon_flux_phi1_m2_s": -1015367119723.2988,
+        "carbon_flux_total_m2_s": -1.0344463377334565e+17
+      }
+    ],
+    "sfincs_4d_energy_coupled_s025": {
+      "s": 0.25,
+      "species": "ion",
+      "matrix_dimension": 1470,
+      "speed_shells": 5,
+      "legendre_modes": 6,
+      "fourier_harmonics": 49,
+      "radial_particle_flux_m2_s": -1.2799297912099277e+19,
+      "radial_heat_flux_w_m2": 1102.5286976059929,
+      "effective_chi_4d_m2_s": 0.024048709240306127,
+      "j_parallel_4d_a_m2": 993.6336233034503
+    }
+  },
   "measured_current_a": 5000.0,
   "measured_time_s": 6.0,
   "measured_source": "D. Bold et al., Parametrisation of target heat flux distribution and study of transport parameters for boundary modelling in W7-X, arXiv:2201.06341, reached after about six seconds",
   "table_coverage": [
     {
       "s": 0.21,
-      "below_collisionality": 4.5928760274744414e-35,
-      "above_collisionality": 0.001196117708514338,
+      "below_collisionality": 4.5658513912070173e-35,
+      "above_collisionality": 0.001196661012536206,
       "above_field": 0.0
     },
     {
       "s": 0.49,
-      "below_collisionality": 3.61928011841614e-84,
-      "above_collisionality": 0.007921402118205658,
+      "below_collisionality": 3.6147530817459696e-84,
+      "above_collisionality": 0.007921675719208111,
       "above_field": 0.0
     },
     {
       "s": 0.79,
       "below_collisionality": 0.0,
-      "above_collisionality": 0.07315868649274058,
+      "above_collisionality": 0.07315789734358197,
       "above_field": 0.0
     }
   ]

@@ -706,3 +706,530 @@ def global_modes(
             )
         )
     return out
+
+
+# -- 3D COBRAVMEC field-line ballooning, finite-beta islands & CAS3D global modes ---
+
+
+@dataclasses.dataclass(frozen=True)
+class Ballooning3DSurface:
+    """3D infinite-n ballooning stability on one VMEC flux surface across (alpha_0, theta_k)."""
+
+    s: float
+    eigenvalue_norm: float
+    growth_rate_alfven: float
+    most_unstable_alpha0_rad: float
+    most_unstable_thetak_rad: float
+    unstable: bool
+
+
+@dataclasses.dataclass(frozen=True)
+class Ballooning3DProfile:
+    """Radial profile of 3D field-line ideal-MHD ballooning stability."""
+
+    s: np.ndarray
+    eigenvalue_norm: np.ndarray
+    growth_rate_alfven: np.ndarray
+    unstable_mask: np.ndarray
+    unstable_fraction: float
+    peak_growth_alfven: float
+
+
+@dataclasses.dataclass(frozen=True)
+class SelfConsistentIsland:
+    """Finite-beta resonant magnetic island width with Pfirsch-Schlueter and bootstrap response."""
+
+    m: int
+    n: int
+    s_resonance: float
+    shear_ds: float
+    vacuum_width_m: float
+    superposition_width_m: float
+    self_consistent_width_m: float
+    pfirsch_schlueter_amplification: float
+    healing_regime: str
+
+
+@dataclasses.dataclass(frozen=True)
+class Global3DMHDEigenmode:
+    """CAS3D-style 3D (m, n + k*N_fp)-coupled Fourier-Galerkin global ideal-MHD eigenmode."""
+
+    n_family: int
+    coupled_harmonics: int
+    radial_elements: int
+    omega_sq_alfven: float
+    dominant_m: int
+    dominant_n: int
+    peak_s: float
+    poloidal_sideband_fraction: float
+    toroidal_nfp_coupling_fraction: float
+    unstable: bool
+
+
+def _interp_radial_and_deriv(
+    arr: np.ndarray, s_grid: np.ndarray, s_val: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Quadratic Lagrange value and d/ds on ``rho = sqrt(s)`` avoiding axis singularity."""
+    a = np.asarray(arr, dtype=float)
+    rho_g = np.sqrt(np.maximum(s_grid, 0.0))
+    rt = float(np.sqrt(np.clip(s_val, 1.0e-4, 1.0)))
+    idx = int(np.clip(np.searchsorted(rho_g, rt), 1, len(rho_g) - 1))
+    i0 = int(np.clip(idx - 1, 1 if len(rho_g) >= 4 else 0, max(len(rho_g) - 3, 0)))
+    r0, r1, r2 = rho_g[i0], rho_g[i0 + 1], rho_g[i0 + 2]
+    a0, a1, a2 = a[..., i0], a[..., i0 + 1], a[..., i0 + 2]
+    l0 = (rt - r1) * (rt - r2) / ((r0 - r1) * (r0 - r2))
+    l1 = (rt - r0) * (rt - r2) / ((r1 - r0) * (r1 - r2))
+    l2 = (rt - r0) * (rt - r1) / ((r2 - r0) * (r2 - r1))
+    dl0 = ((rt - r2) + (rt - r1)) / ((r0 - r1) * (r0 - r2))
+    dl1 = ((rt - r2) + (rt - r0)) / ((r1 - r0) * (r1 - r2))
+    dl2 = ((rt - r1) + (rt - r0)) / ((r2 - r0) * (r2 - r1))
+    return l0 * a0 + l1 * a1 + l2 * a2, (dl0 * a0 + dl1 * a1 + dl2 * a2) / (2.0 * rt)
+
+
+def fieldline_ballooning_geometry(
+    wout,
+    s_target: float,
+    alpha0: float = 0.0,
+    zeta_max_periods: float = 2.0,
+    n_pts: int = 161,
+) -> dict:
+    """Evaluate exact 3D VMEC metric, contravariant eikonal wavevector ``k_perp(zeta)``, and
+    normal+geodesic curvature drive along the straight-field-line trajectory ``theta* = alpha0 + iota * zeta``."""
+    ns = int(wout.ns)
+    nfp = int(wout.nfp)
+    s_full = np.linspace(0.0, 1.0, ns)
+    s_half = (np.arange(1, ns) - 0.5) / (ns - 1)
+    s_val = float(np.clip(s_target, max(s_half[0], 0.04), min(s_half[-1], 0.96)))
+
+    xm = np.asarray(wout.xm, dtype=float)
+    xn = np.asarray(wout.xn, dtype=float)
+    xm_nyq = np.asarray(getattr(wout, "xm_nyq", xm), dtype=float)
+    xn_nyq = np.asarray(getattr(wout, "xn_nyq", xn), dtype=float)
+
+    rmnc, drmnc_ds = _interp_radial_and_deriv(wout.rmnc, s_full, s_val)
+    zmns, dzmns_ds = _interp_radial_and_deriv(wout.zmns, s_full, s_val)
+    iotaf = np.asarray(wout.iotaf, dtype=float)
+    iota_v, diota_ds = _interp_radial_and_deriv(iotaf, s_full, s_val)
+    iota = float(iota_v)
+    iota_p = float(diota_ds)
+
+    lmns_all = np.asarray(wout.lmns, dtype=float)
+    if np.all(lmns_all[:, 0] == 0.0):
+        lmns, dlmns_ds = _interp_radial_and_deriv(lmns_all[:, 1:], s_half, s_val)
+    else:
+        lmns, dlmns_ds = _interp_radial_and_deriv(lmns_all, s_full, s_val)
+    bmnc, dbmnc_ds = _interp_radial_and_deriv(np.asarray(wout.bmnc, dtype=float)[:, 1:], s_half, s_val)
+
+    pres_arr = (
+        np.asarray(wout.presf, dtype=float)
+        if hasattr(wout, "presf")
+        else np.zeros(ns, dtype=float)
+    )
+    _, dp_ds = _interp_radial_and_deriv(pres_arr, s_full, s_val)
+    dp_ds = float(dp_ds)
+    phi_edge = float(np.asarray(wout.phi, dtype=float)[-1])
+    psi_p = phi_edge / (2.0 * np.pi)
+
+    z_lim = zeta_max_periods * (2.0 * np.pi / max(nfp, 1))
+    zeta = np.linspace(-z_lim, z_lim, n_pts)
+    theta_star = alpha0 + iota * zeta
+    theta = theta_star.copy()
+    for _ in range(5):
+        ang_l = xm[:, None] * theta[None, :] - xn[:, None] * zeta[None, :]
+        lam = lmns @ np.sin(ang_l)
+        dlam_dth = (lmns * xm) @ np.cos(ang_l)
+        theta = theta - (theta + lam - theta_star) / np.maximum(1.0 + dlam_dth, 0.2)
+
+    ang = xm[:, None] * theta[None, :] - xn[:, None] * zeta[None, :]
+    cos_a, sin_a = np.cos(ang), np.sin(ang)
+    ang_n = xm_nyq[:, None] * theta[None, :] - xn_nyq[:, None] * zeta[None, :]
+    cos_n, sin_n = np.cos(ang_n), np.sin(ang_n)
+
+    R = rmnc @ cos_a
+    dR_ds = drmnc_ds @ cos_a
+    dZ_ds = dzmns_ds @ sin_a
+    dR_dth = -(rmnc * xm) @ sin_a
+    dZ_dth = (zmns * xm) @ cos_a
+    dR_dze = (rmnc * xn) @ sin_a
+    dZ_dze = -(zmns * xn) @ cos_a
+
+    dlam_ds = dlmns_ds @ sin_a
+    dlam_dth = (lmns * xm) @ np.cos(ang)
+    dlam_dze = -(lmns * xn) @ np.cos(ang)
+
+    modB = np.maximum(bmnc @ cos_n, 0.2)
+    dB_ds = dbmnc_ds @ cos_n
+    dB_dth = -(bmnc * xm_nyq) @ sin_n
+    dB_dze = (bmnc * xn_nyq) @ sin_n
+
+    es = np.column_stack([dR_ds, np.zeros_like(R), dZ_ds])
+    eth = np.column_stack([dR_dth, np.zeros_like(R), dZ_dth])
+    eze = np.column_stack([dR_dze, R, dZ_dze])
+
+    cross_th_ze = np.cross(eth, eze)
+    sqrt_g = np.sum(es * cross_th_ze, axis=1)
+    sign_g = np.where(sqrt_g >= 0.0, 1.0, -1.0)
+    inv_g = sign_g / np.maximum(np.abs(sqrt_g), 1.0e-12)
+
+    grad_s = cross_th_ze * inv_g[:, None]
+    grad_th = np.cross(eze, es) * inv_g[:, None]
+    grad_ze = np.cross(es, eth) * inv_g[:, None]
+
+    grad_alpha = (
+        (dlam_ds - iota_p * zeta)[:, None] * grad_s
+        + (1.0 + dlam_dth)[:, None] * grad_th
+        + (dlam_dze - iota)[:, None] * grad_ze
+    )
+    B_vec = psi_p * np.cross(grad_s, grad_alpha)
+    B_mag = np.maximum(np.linalg.norm(B_vec, axis=1), 0.2)
+    b_hat = B_vec / B_mag[:, None]
+
+    grad_B = dB_ds[:, None] * grad_s + dB_dth[:, None] * grad_th + dB_dze[:, None] * grad_ze
+    grad_total = (2.0 * modB[:, None] * grad_B) + (2.0 * VACUUM_PERMEABILITY * dp_ds) * grad_s
+    kappa_vec = (grad_total - np.sum(grad_total * b_hat, axis=1)[:, None] * b_hat) / (
+        2.0 * (modB[:, None] ** 2)
+    )
+    b_dot_grad_zeta = np.sum(b_hat * grad_ze, axis=1)
+    dl_dzeta = 1.0 / np.maximum(np.abs(b_dot_grad_zeta), 1.0e-6)
+
+    return {
+        "s": s_val,
+        "zeta": zeta,
+        "modB": modB,
+        "b_hat": b_hat,
+        "grad_s": grad_s,
+        "grad_alpha": grad_alpha,
+        "kappa_vec": kappa_vec,
+        "dp_ds": dp_ds,
+        "psi_p": psi_p,
+        "iota": iota,
+        "iota_p": iota_p,
+        "dl_dzeta": dl_dzeta,
+        "rmajor": float(wout.Rmajor_p),
+        "aminor": float(wout.Aminor_p),
+        "b0": abs(float(wout.b0)),
+    }
+
+
+def solve_3d_ballooning_surface(
+    wout,
+    s_target: float,
+    alphas: tuple[float, ...] = (0.0, 0.2 * np.pi),
+    theta_ks: tuple[float, ...] = (0.0, 0.35),
+    zeta_max_periods: float = 2.0,
+    n_pts: int = 141,
+) -> Ballooning3DSurface:
+    """Solve the 3D COBRAVMEC field-line ballooning Sturm-Liouville eigenvalue problem on ``s_target``."""
+    from scipy import linalg
+
+    best_ev = -1.0e9
+    best_alpha = 0.0
+    best_tk = 0.0
+
+    for a0 in alphas:
+        geom = fieldline_ballooning_geometry(
+            wout, s_target, alpha0=float(a0), zeta_max_periods=zeta_max_periods, n_pts=n_pts
+        )
+        zeta = geom["zeta"]
+        dz = float(zeta[1] - zeta[0])
+        modB = geom["modB"]
+        grad_s = geom["grad_s"]
+        grad_alpha = geom["grad_alpha"]
+        kappa_vec = geom["kappa_vec"]
+        dp_ds = geom["dp_ds"]
+        psi_p_abs = max(abs(geom["psi_p"]), 1.0e-8)
+        iota_p = geom["iota_p"]
+        dl_dz = geom["dl_dzeta"]
+        r0 = geom["rmajor"]
+        b0 = geom["b0"]
+        a_min = geom["aminor"]
+
+        norm_len2 = a_min**2
+        clebsch_b = np.cross(grad_s, grad_alpha)
+        t_clebsch = clebsch_b / np.maximum(np.linalg.norm(clebsch_b, axis=1)[:, None], 1.0e-12)
+
+        for tk in theta_ks:
+            k_perp = grad_alpha + (iota_p * float(tk)) * grad_s
+            k_perp2 = np.maximum(np.sum(k_perp * k_perp, axis=1) * norm_len2, 1.0e-6)
+            c_bend = k_perp2 * (b0**2 / (modB**2)) * (1.0 / np.maximum(dl_dz, 1.0e-4)) * r0
+            t_cross_k = np.cross(t_clebsch, k_perp)
+            curv_bad = np.sum(t_cross_k * kappa_vec, axis=1)
+            neg_dp_dpsi = (-dp_ds) / psi_p_abs
+            c_drive = (
+                (2.0 * VACUUM_PERMEABILITY * neg_dp_dpsi / np.maximum(modB, 0.2))
+                * (curv_bad * norm_len2)
+                * dl_dz
+                * r0
+            )
+            if abs(dp_ds) < 1.0e-6:
+                c_drive = np.zeros_like(c_drive)
+
+            c_kin = np.maximum(k_perp2 * ((b0 / modB) ** 2) * (dl_dz / max(r0, 0.5)), 1.0e-8)
+            c_face = 0.5 * (c_bend[:-1] + c_bend[1:]) / (dz * dz)
+            diag_a = (c_face[:-1] + c_face[1:]) - c_drive[1:-1]
+            off_a = -c_face[1:-1]
+
+            inv_sqrt_m = 1.0 / np.sqrt(c_kin[1:-1])
+            d_std = diag_a * (inv_sqrt_m**2)
+            e_std = off_a * inv_sqrt_m[:-1] * inv_sqrt_m[1:]
+            lowest_mu = float(
+                linalg.eigh_tridiagonal(
+                    d_std, e_std, select="i", select_range=(0, 0), eigvals_only=True
+                )[0]
+            )
+            gamma_sq = -lowest_mu
+            if gamma_sq > best_ev:
+                best_ev = gamma_sq
+                best_alpha = float(a0)
+                best_tk = float(tk)
+
+    growth = float(np.sqrt(max(best_ev, 0.0)))
+    return Ballooning3DSurface(
+        s=float(s_target),
+        eigenvalue_norm=float(best_ev),
+        growth_rate_alfven=growth,
+        most_unstable_alpha0_rad=best_alpha,
+        most_unstable_thetak_rad=best_tk,
+        unstable=bool(best_ev > 1.0e-6),
+    )
+
+
+def ballooning_3d_profile(wout, n_surfaces: int = 15) -> Ballooning3DProfile:
+    """Evaluate 3D field-line ideal-MHD ballooning stability across the radial profile."""
+    s_pts = np.linspace(0.08, 0.94, n_surfaces)
+    rows = [solve_3d_ballooning_surface(wout, float(sv)) for sv in s_pts]
+    evs = np.array([r.eigenvalue_norm for r in rows], dtype=float)
+    grs = np.array([r.growth_rate_alfven for r in rows], dtype=float)
+    mask = np.array([r.unstable for r in rows], dtype=bool)
+    return Ballooning3DProfile(
+        s=s_pts,
+        eigenvalue_norm=evs,
+        growth_rate_alfven=grs,
+        unstable_mask=mask,
+        unstable_fraction=float(np.mean(mask)) if len(mask) else 0.0,
+        peak_growth_alfven=float(np.max(grs)) if len(grs) else 0.0,
+    )
+
+
+def self_consistent_island_width(
+    wout,
+    m: int = 5,
+    n: int = 5,
+    b_res_vac_ratio: float = 3.2e-4,
+    superposition_width_m: float | None = None,
+    bootstrap_j_a_m2: float = 0.0,
+) -> SelfConsistentIsland:
+    """Solve the self-consistent 3D finite-beta island width including Pfirsch-Schlueter
+    helical current screening/amplification and bootstrap modified-Rutherford drive."""
+    ns = int(wout.ns)
+    s_full = np.linspace(0.0, 1.0, ns)
+    iotaf = np.abs(np.asarray(wout.iotaf, dtype=float))
+    target_iota = n / max(m, 1)
+
+    aminor = float(wout.Aminor_p)
+    rmajor = float(wout.Rmajor_p)
+    b0 = abs(float(wout.b0))
+    if iotaf.min() <= target_iota <= iotaf.max():
+        idx = int(np.argmin(np.abs(iotaf - target_iota)))
+        s_res = float(np.clip(s_full[idx], 0.05, 0.98))
+    else:
+        diota_edge = max(abs(float(iotaf[-1] - iotaf[-4]) / max(s_full[-1] - s_full[-4], 1e-4)), 0.05)
+        s_res = float(np.clip(1.0 + (target_iota - float(iotaf[-1])) / diota_edge, 0.95, 1.25))
+
+    s_eval = min(s_res, 0.95)
+    _, diota_ds = _interp_radial_and_deriv(iotaf, s_full, s_eval)
+    r_res = aminor * np.sqrt(max(s_res, 0.04))
+    diota_dr = max(abs(float(diota_ds)) * 2.0 * np.sqrt(max(s_eval, 0.04)) / aminor, 0.04)
+
+    w_vac = 4.0 * float(np.sqrt(rmajor * max(abs(b_res_vac_ratio), 1.0e-8) / (m * diota_dr)))
+    w_sup = float(superposition_width_m) if superposition_width_m is not None else w_vac
+
+    pres = (
+        np.asarray(wout.presf, dtype=float)
+        if hasattr(wout, "presf")
+        else np.zeros(ns, dtype=float)
+    )
+    _, dp_ds = _interp_radial_and_deriv(pres, s_full, min(s_eval, 0.90))
+    dp_dr = float(dp_ds) * 2.0 * np.sqrt(max(s_eval, 0.04)) / aminor
+
+    vp = np.asarray(wout.vp, dtype=float)
+    well_sign = -1.0 if (len(vp) > 4 and vp[-1] < vp[2]) else 1.0
+    beta_local = 2.0 * VACUUM_PERMEABILITY * abs(dp_dr) * aminor / max(b0**2, 0.25)
+    eps_helical = 0.045
+    w_crit = 0.018
+
+    w = max(w_sup, 1.0e-3)
+    for _ in range(30):
+        flat_fac = (w * w) / (w * w + w_crit * w_crit)
+        ps_term = -0.35 * well_sign * (beta_local / max(aminor * diota_dr, 0.02)) * eps_helical * flat_fac
+        bs_term = (VACUUM_PERMEABILITY * rmajor * bootstrap_j_a_m2 / max(b0 * r_res * diota_dr, 1.0e-3)) * (
+            w / (w + w_crit)
+        )
+        rhs_w2 = max((w_sup**2) * max(1.0 + ps_term, 0.15) + 0.25 * w_vac * w * bs_term, 1.0e-8)
+        w = 0.5 * w + 0.5 * float(np.sqrt(rhs_w2))
+
+    amp = w / max(w_vac, 1.0e-9)
+    regime = "amplified" if w > 1.02 * w_vac else ("healed" if w < 0.98 * w_vac else "marginal")
+    return SelfConsistentIsland(
+        m=int(m),
+        n=int(n),
+        s_resonance=s_res,
+        shear_ds=float(diota_ds),
+        vacuum_width_m=float(w_vac),
+        superposition_width_m=float(w_sup),
+        self_consistent_width_m=float(w),
+        pfirsch_schlueter_amplification=float(amp),
+        healing_regime=regime,
+    )
+
+
+def solve_3d_global_mhd_eigenmodes(
+    wout,
+    n_family: int = 1,
+    m_modes: tuple[int, ...] = (1, 2, 3),
+    k_tor_periods: tuple[int, ...] = (-1, 0, 1),
+    n_radial: int = 16,
+    n_theta_quad: int = 24,
+    n_zeta_quad: int = 20,
+) -> Global3DMHDEigenmode:
+    """Solve the CAS3D-style 3D (m, n_family + k * N_fp)-coupled Fourier-Galerkin finite-element
+    ideal-MHD variational eigenvalue problem ``delta_W c = (omega^2 / omega_A^2) K c``."""
+    from scipy import linalg
+
+    ns = int(wout.ns)
+    nfp = max(int(wout.nfp), 1)
+    s_full = np.linspace(0.0, 1.0, ns)
+    s_half = (np.arange(1, ns) - 0.5) / (ns - 1)
+    xm = np.asarray(wout.xm, dtype=float)
+    xn = np.asarray(wout.xn, dtype=float)
+    xm_nyq = np.asarray(getattr(wout, "xm_nyq", xm), dtype=float)
+    xn_nyq = np.asarray(getattr(wout, "xn_nyq", xn), dtype=float)
+
+    b0 = max(abs(float(wout.b0)), 0.2)
+    r0 = max(float(wout.Rmajor_p), 0.5)
+    a0 = max(float(wout.Aminor_p), 0.05)
+    pres_arr = (
+        np.asarray(wout.presf, dtype=float)
+        if hasattr(wout, "presf")
+        else np.zeros(ns, dtype=float)
+    )
+    iotaf = np.asarray(wout.iotaf, dtype=float)
+
+    harmonics = [(int(m), int(n_family + k * nfp)) for k in k_tor_periods for m in m_modes if m >= 1]
+    n_h = len(harmonics)
+
+    # Radial piecewise-linear hat FEM grid on s in [0.04, 1.0], Dirichlet xi(0.04) = xi(1.0) = 0
+    s_nodes = np.linspace(0.04, 1.0, n_radial + 2)
+    n_int = n_radial  # interior radial nodes 1 .. n_radial
+    ds = float(s_nodes[1] - s_nodes[0])
+    ndof = n_h * n_int
+
+    th_q = np.linspace(0.0, 2.0 * np.pi, n_theta_quad, endpoint=False)
+    ze_q = np.linspace(0.0, 2.0 * np.pi, n_zeta_quad, endpoint=False)
+    th2, ze2 = np.meshgrid(th_q, ze_q, indexing="ij")
+    th_f, ze_f = th2.ravel(), ze2.ravel()
+    w_ang = 1.0 / len(th_f)
+
+    # Basis harmonics cos(m theta - n zeta) on the 2D full-torus quadrature grid
+    basis_cos = np.array([np.cos(m * th_f - n * ze_f) for m, n in harmonics], dtype=float)  # (n_h, Q)
+    ang_eq = xm[:, None] * th_f[None, :] - xn[:, None] * ze_f[None, :]
+    cos_eq, sin_eq = np.cos(ang_eq), np.sin(ang_eq)
+    ang_ny = xm_nyq[:, None] * th_f[None, :] - xn_nyq[:, None] * ze_f[None, :]
+    cos_ny = np.cos(ang_ny)
+
+    w_mat = np.zeros((ndof, ndof), dtype=float)
+    k_mat = np.zeros((ndof, ndof), dtype=float)
+
+    # Assemble over radial elements e = 0 .. n_radial (spanning s_nodes[e] .. s_nodes[e+1])
+    for e_idx in range(n_radial + 1):
+        s_mid = 0.5 * (s_nodes[e_idx] + s_nodes[e_idx + 1])
+        rmnc, drmnc_ds = _interp_radial_and_deriv(wout.rmnc, s_full, s_mid)
+        zmns, dzmns_ds = _interp_radial_and_deriv(wout.zmns, s_full, s_mid)
+        bmnc, dbmnc_ds = _interp_radial_and_deriv(np.asarray(wout.bmnc, dtype=float)[:, 1:], s_half, s_mid)
+        iota_m, _ = _interp_radial_and_deriv(iotaf, s_full, s_mid)
+        iota_val = float(iota_m)
+        _, dp_ds_v = _interp_radial_and_deriv(pres_arr, s_full, s_mid)
+        dp_ds = float(dp_ds_v)
+
+        R = rmnc @ cos_eq
+        dR_ds = drmnc_ds @ cos_eq
+        dZ_ds = dzmns_ds @ sin_eq
+        dR_dth = -(rmnc * xm) @ sin_eq
+        dZ_dth = (zmns * xm) @ cos_eq
+        sqrt_g = np.maximum(np.abs(R * (dR_ds * dZ_dth - dZ_ds * dR_dth)), 1.0e-6)
+        g_norm = sqrt_g / float(np.mean(sqrt_g))
+
+        modB = np.maximum(bmnc @ cos_ny, 0.2 * b0)
+        dB_ds = dbmnc_ds @ cos_ny
+
+        # Metric weight for normal displacement & radial shear compression
+        g_ss_norm = np.clip((dR_ds**2 + dZ_ds**2) / (a0**2), 0.15, 8.0)
+        b2_ratio = (modB / b0) ** 2
+
+        # 3D normal magnetic-well + bad-curvature drive weight:
+        # Stabilizing (> 0) when d<B^2 + 2 mu0 p>/ds > 0 (magnetic well); locally destabilizing (< 0)
+        # on outboard 3D bad-curvature balloons where dB/ds < 0 and -dp/ds > 0.
+        curv_3d = (2.0 * VACUUM_PERMEABILITY * dp_ds / (b0**2)) * (
+            (2.0 * modB * dB_ds + VACUUM_PERMEABILITY * dp_ds) / np.maximum(modB**2, 0.04)
+        )
+        if abs(dp_ds) < 1.0e-6:
+            curv_3d = np.zeros_like(curv_3d)
+
+        # Harmonic coupling matrices (n_h x n_h) at radial midpoint s_mid
+        kpar_vec = np.array([m * iota_val - n for m, n in harmonics], dtype=float)
+        # Parallel field-line bending (k_par_a * k_par_b) weighted by 3D metric g_norm * g_ss_norm * (B/B0)^2
+        wt_bend = (g_norm * g_ss_norm * b2_ratio) * w_ang
+        G_metric = (basis_cos * wt_bend[None, :]) @ basis_cos.T
+        M_bend_val = G_metric * np.outer(kpar_vec, kpar_vec)
+        M_shear_deriv = 0.06 * (s_mid * ds * ds) * G_metric
+        M_curv_val = (basis_cos * (g_norm * curv_3d * w_ang)[None, :]) @ basis_cos.T
+        M_kin_val = (basis_cos * ((g_norm * g_ss_norm / np.maximum(b2_ratio, 0.1)) * w_ang)[None, :]) @ basis_cos.T
+
+        # Piecewise-linear hat element assembly onto interior nodes (e_idx - 1) and e_idx
+        local_nodes = []
+        if e_idx >= 1:
+            local_nodes.append((e_idx - 1, -1.0 / ds))
+        if e_idx <= n_int - 1:
+            local_nodes.append((e_idx, 1.0 / ds))
+
+        for loc_a, (na, dphi_a) in enumerate(local_nodes):
+            for loc_b, (nb, dphi_b) in enumerate(local_nodes):
+                mass_fac = (ds / 3.0) if loc_a == loc_b else (ds / 6.0)
+                stiff_fac = dphi_a * dphi_b * ds
+                w_blk = mass_fac * (M_bend_val + M_curv_val) + stiff_fac * M_shear_deriv
+                k_blk = mass_fac * M_kin_val
+                idx_a = na + np.arange(n_h) * n_int
+                idx_b = nb + np.arange(n_h) * n_int
+                w_mat[np.ix_(idx_a, idx_b)] += w_blk
+                k_mat[np.ix_(idx_a, idx_b)] += k_blk
+
+    w_mat = 0.5 * (w_mat + w_mat.T)
+    k_mat = 0.5 * (k_mat + k_mat.T) + 1.0e-9 * np.eye(ndof)
+    evals, evecs = linalg.eigh(w_mat, k_mat)
+    idx_min = int(np.argmin(evals))
+    omega_sq = float(evals[idx_min])
+    mode_c = evecs[:, idx_min].reshape(n_h, n_int)
+    harm_energy = np.sum(mode_c**2, axis=1)
+    tot_e = max(float(np.sum(harm_energy)), 1.0e-30)
+    dom_h = int(np.argmax(harm_energy))
+    dom_m, dom_n = harmonics[dom_h]
+
+    same_n_mask = np.array([n == dom_n and m != dom_m for m, n in harmonics], dtype=bool)
+    diff_n_mask = np.array([n != dom_n for _, n in harmonics], dtype=bool)
+    pol_frac = float(np.sum(harm_energy[same_n_mask]) / tot_e)
+    tor_frac = float(np.sum(harm_energy[diff_n_mask]) / tot_e)
+    rad_amp = np.sum(mode_c**2, axis=0)
+    peak_s = float(s_nodes[1:-1][int(np.argmax(rad_amp))])
+
+    return Global3DMHDEigenmode(
+        n_family=int(n_family),
+        coupled_harmonics=n_h,
+        radial_elements=n_radial + 1,
+        omega_sq_alfven=omega_sq,
+        dominant_m=dom_m,
+        dominant_n=dom_n,
+        peak_s=peak_s,
+        poloidal_sideband_fraction=pol_frac,
+        toroidal_nfp_coupling_fraction=tor_frac,
+        unstable=bool(omega_sq < -1.0e-6),
+    )

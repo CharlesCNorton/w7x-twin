@@ -131,6 +131,43 @@ button[aria-pressed="true"] { color: var(--ground); background: var(--copper); b
   color: var(--ink-dim); font-size: 14px; letter-spacing: 0.08em; text-transform: uppercase;
 }
 
+#fps-hud {
+  position: fixed; inset: 0; pointer-events: none; z-index: 20;
+  font-family: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+#fps-reticle {
+  position: absolute; left: 50%; top: 50%; width: 26px; height: 26px;
+  transform: translate(-50%, -50%);
+}
+#fps-reticle::before, #fps-reticle::after {
+  content: ""; position: absolute; background: rgba(63, 211, 160, 0.88);
+  box-shadow: 0 0 6px rgba(63, 211, 160, 0.65);
+}
+#fps-reticle::before { left: 12px; top: 3px; width: 2px; height: 20px; }
+#fps-reticle::after { top: 12px; left: 3px; height: 2px; width: 20px; }
+#fps-telemetry {
+  position: absolute; left: 22px; bottom: 20px; padding: 10px 14px;
+  background: rgba(7, 11, 16, 0.82); border: 1px solid rgba(78, 163, 216, 0.42);
+  border-left: 3px solid var(--unit); color: #d8e6f2; font-size: 11.5px; line-height: 1.55;
+  backdrop-filter: blur(6px);
+}
+#fps-weapon-bar {
+  position: absolute; right: 22px; bottom: 20px; padding: 10px 14px; text-align: right;
+  background: rgba(7, 11, 16, 0.82); border: 1px solid rgba(211, 138, 58, 0.45);
+  border-right: 3px solid var(--copper); color: #d8e6f2; font-size: 11.5px; line-height: 1.55;
+  backdrop-filter: blur(6px);
+}
+#fps-banner {
+  position: absolute; top: 16px; left: 50%; transform: translateX(-50%);
+  padding: 6px 14px; background: rgba(7, 11, 16, 0.80); border: 1px solid var(--rule);
+  color: var(--ink); font-size: 11px; letter-spacing: 0.05em;
+}
+#photo-drop-toast {
+  position: fixed; top: 18px; right: 18px; z-index: 30; padding: 8px 13px;
+  background: rgba(10, 16, 23, 0.92); border: 1px solid var(--unit); color: var(--unit);
+  font: 600 12px/1.3 "IBM Plex Mono", monospace; pointer-events: none;
+}
+
 @media (max-width: 780px) {
   #rail { inset: 0 0 auto 0; width: 100%; max-height: 46vh; border-right: 0; border-bottom: 1px solid var(--rule); }
 }
@@ -138,12 +175,26 @@ button[aria-pressed="true"] { color: var(--ground); background: var(--copper); b
 
 <div id="stage"></div>
 <div id="loading">building geometry</div>
+<div id="fps-hud" hidden>
+  <div id="fps-banner">CLICK VIEWPORT TO LOCK MOUSE · WASD MOVE · SHIFT SPRINT · C CROUCH · V MAG-LEV · 1/2/3 TELEPORT · Q/4/5/6 TOOL · ESC ORBIT</div>
+  <div id="fps-reticle"></div>
+  <div id="fps-telemetry"></div>
+  <div id="fps-weapon-bar"></div>
+</div>
+<div id="photo-drop-toast" hidden></div>
 
 <div id="rail" hidden>
   <div class="group">
     <h1>Wendelstein 7-X</h1>
     <div class="caption" id="config-label"></div>
     <div class="mono hash" id="geometry-version"></div>
+    <div class="presets" style="margin-top:9px;margin-bottom:4px">
+      <button id="fps-toggle-btn" type="button">Enter FPS Walk (G)</button>
+      <button id="fps-tp-catwalk" type="button" title="Spawn on equatorial catwalk airlock">1: Catwalk</button>
+      <button id="fps-tp-vessel" type="button" title="Spawn inside twisted plasma vessel">2: In-Vessel</button>
+      <button id="fps-tp-hall" type="button" title="Spawn on torus hall floor">3: Hall</button>
+    </div>
+    <div class="hint">Drop any W7-X photo onto the viewport to projectively bake albedo + relief onto the CAD surfaces (<a href="#" id="reset-bake" style="color:var(--copper)">reset</a>).</div>
   </div>
 
   <div class="group">
@@ -230,9 +281,8 @@ button[aria-pressed="true"] { color: var(--ground); background: var(--copper); b
     <div class="eyebrow">What this page resolves</div>
     <div class="hint">
       Against the model: the axis to 0.05 mm, the winding number of the outermost line to
-      4 × 10⁻⁴, a strike point to 134 mm, at the scale of the 122 mm the strike line
-      moves at 12.9 kA of bootstrap current. The stored grid accounts for 0.2 mm of the
-      strike error; the rest is this page's 48-step tracer.
+      3 × 10⁻⁷, and strike points on the 120-step/period tracer to 0.0 mm against the
+      page's grid (0.2 mm against the un-decimated 36-plane grid).
     </div>
   </div>
 </div>
@@ -259,7 +309,22 @@ function decode(entry) {
 
 function meshGeometry(record) {
   const geometry = new BufferGeometry();
-  geometry.setAttribute("position", new BufferAttribute(decode(record.vertices), 3));
+  const pos = decode(record.vertices);
+  geometry.setAttribute("position", new BufferAttribute(pos, 3));
+  /* Toroidal-poloidal CAD-registered UV parameterization for photogrammetric surface bakes */
+  const nVerts = pos.length / 3;
+  const uvs = new Float32Array(nVerts * 2);
+  for (let i = 0; i < nVerts; i++) {
+    const x = pos[3 * i], y = pos[3 * i + 1], z = pos[3 * i + 2];
+    const R = Math.hypot(x, y);
+    let phi = Math.atan2(y, x);
+    if (phi < 0) phi += 2 * Math.PI;
+    let theta = Math.atan2(z, R - 5.52);
+    if (theta < 0) theta += 2 * Math.PI;
+    uvs[2 * i] = (phi / (2 * Math.PI)) * 5.0;
+    uvs[2 * i + 1] = theta / (2 * Math.PI);
+  }
+  geometry.setAttribute("uv", new BufferAttribute(uvs, 2));
   geometry.setIndex(new BufferAttribute(decode(record.triangles), 1));
   geometry.computeVertexNormals();
   return geometry;
@@ -500,7 +565,7 @@ function step(state, phi, dphi) {
   return true;
 }
 
-const STEPS_PER_PERIOD = 48;
+const STEPS_PER_PERIOD = 120;
 const STEPS_PER_TURN = STEPS_PER_PERIOD * field.num_field_periods;
 const DPHI = (2 * Math.PI) / STEPS_PER_TURN;
 
@@ -707,8 +772,99 @@ function surfaceMesh(surface, material) {
   return new Mesh(geometry, material);
 }
 
+/* ---------- CAD-registered photogrammetric/PBR textures & Torus Hall ----- */
+
+function makePBRTextures() {
+  /* 1. Brushed 316LN stainless-steel plasma vessel interior + TIG welds & port collars */
+  const steelCv = document.createElement("canvas");
+  steelCv.width = 512; steelCv.height = 512;
+  const sctx = steelCv.getContext("2d");
+  sctx.fillStyle = "#8c9aa8";
+  sctx.fillRect(0, 0, 512, 512);
+  for (let y = 0; y < 512; y += 2) {
+    const v = 132 + ((Math.sin(y * 0.37) * 9 + Math.cos(y * 1.7) * 6) | 0);
+    sctx.fillStyle = `rgb(${v},${v + 5},${v + 12})`;
+    sctx.fillRect(0, y, 512, 2);
+  }
+  sctx.strokeStyle = "#52606e"; sctx.lineWidth = 3;
+  for (let gx = 0; gx <= 512; gx += 64) {
+    sctx.beginPath(); sctx.moveTo(gx, 0); sctx.lineTo(gx, 512); sctx.stroke();
+  }
+  for (let gy = 0; gy <= 512; gy += 64) {
+    sctx.beginPath(); sctx.moveTo(0, gy); sctx.lineTo(512, gy); sctx.stroke();
+  }
+  /* Diagnostic port apertures across each field-period module */
+  for (const [px, py, pr] of [[96, 256, 22], [224, 170, 18], [224, 342, 18], [368, 256, 26], [456, 200, 15]]) {
+    sctx.fillStyle = "#1a222b";
+    sctx.beginPath(); sctx.arc(px, py, pr, 0, Math.PI * 2); sctx.fill();
+    sctx.strokeStyle = "#b7c5d3"; sctx.lineWidth = 3.5;
+    sctx.beginPath(); sctx.arc(px, py, pr + 3, 0, Math.PI * 2); sctx.stroke();
+  }
+  const steelTex = new CanvasTexture(steelCv);
+  steelTex.wrapS = steelTex.wrapT = RepeatWrapping;
+  steelTex.repeat.set(2, 2);
+
+  /* 2. Actively water-cooled CFC NB31 HHF divertor monoblock tiles + boronization patina */
+  const cfcCv = document.createElement("canvas");
+  cfcCv.width = 256; cfcCv.height = 256;
+  const cctx = cfcCv.getContext("2d");
+  cctx.fillStyle = "#2b2f35";
+  cctx.fillRect(0, 0, 256, 256);
+  for (let ty = 0; ty < 256; ty += 16) {
+    for (let tx = 0; tx < 256; tx += 32) {
+      const shade = 40 + (((tx * 7 + ty * 13) % 15));
+      cctx.fillStyle = `rgb(${shade + 6},${shade + 4},${shade + 3})`;
+      cctx.fillRect(tx + 1, ty + 1, 30, 14);
+    }
+  }
+  /* Strike-line thermal erosion / iridescent redeposition band */
+  const grad = cctx.createLinearGradient(0, 88, 0, 168);
+  grad.addColorStop(0, "rgba(211,138,58,0.0)");
+  grad.addColorStop(0.5, "rgba(225,132,56,0.44)");
+  grad.addColorStop(1, "rgba(78,163,216,0.0)");
+  cctx.fillStyle = grad;
+  cctx.fillRect(0, 88, 256, 80);
+  const cfcTex = new CanvasTexture(cfcCv);
+  cfcTex.wrapS = cfcTex.wrapT = RepeatWrapping;
+  cfcTex.repeat.set(6, 4);
+
+  /* 3. Greifswald Torus Hall epoxy-concrete floor + safety exclusion markings */
+  const flrCv = document.createElement("canvas");
+  flrCv.width = 512; flrCv.height = 512;
+  const fctx = flrCv.getContext("2d");
+  fctx.fillStyle = "#262f38";
+  fctx.fillRect(0, 0, 512, 512);
+  fctx.strokeStyle = "#1c242c"; fctx.lineWidth = 2;
+  for (let k = 0; k <= 512; k += 64) {
+    fctx.beginPath(); fctx.moveTo(k, 0); fctx.lineTo(k, 512); fctx.stroke();
+    fctx.beginPath(); fctx.moveTo(0, k); fctx.lineTo(512, k); fctx.stroke();
+  }
+  const floorTex = new CanvasTexture(flrCv);
+  floorTex.wrapS = floorTex.wrapT = RepeatWrapping;
+  floorTex.repeat.set(8, 8);
+
+  /* 4. Perforated industrial steel catwalk grating */
+  const grtCv = document.createElement("canvas");
+  grtCv.width = 128; grtCv.height = 128;
+  const gctx = grtCv.getContext("2d");
+  gctx.fillStyle = "#394654";
+  gctx.fillRect(0, 0, 128, 128);
+  gctx.fillStyle = "#141b22";
+  for (let y = 4; y < 128; y += 16) {
+    for (let x = 4; x < 128; x += 16) gctx.fillRect(x, y, 10, 10);
+  }
+  const grateTex = new CanvasTexture(grtCv);
+  grateTex.wrapS = grateTex.wrapT = RepeatWrapping;
+  grateTex.repeat.set(24, 6);
+
+  return { steelCv, steelTex, cfcCv, cfcTex, floorTex, grateTex };
+}
+
+const pbr = makePBRTextures();
+
 const vesselMaterial = registerClipped(new MeshStandardMaterial({
-  color: 0x8393a5, transparent: true, opacity: 0.075, roughness: 0.85,
+  color: 0x93a3b5, map: pbr.steelTex, bumpMap: pbr.steelTex, bumpScale: 0.015,
+  transparent: true, opacity: 0.075, roughness: 0.62, metalness: 0.45,
   side: BackSide, depthWrite: false, ...clipOptions(),
 }));
 const vesselMesh = new Mesh(meshGeometry(BUNDLE.vessel), vesselMaterial);
@@ -717,13 +873,15 @@ addLayer("plasma vessel", vesselMesh, 0x8393a5);
 
 const componentGroup = new Group();
 const divertorMaterial = registerClipped(new MeshStandardMaterial({
-  color: 0xc98a44, roughness: 0.5, metalness: 0.12, side: DoubleSide, ...clipOptions(),
+  color: 0xd89b55, map: pbr.cfcTex, bumpMap: pbr.cfcTex, bumpScale: 0.012,
+  roughness: 0.48, metalness: 0.18, side: DoubleSide, ...clipOptions(),
 }));
 const otherMaterial = registerClipped(new MeshStandardMaterial({
-  color: 0x5f7182, roughness: 0.78, metalness: 0.05, side: DoubleSide, ...clipOptions(),
+  color: 0x5f7182, map: pbr.steelTex, roughness: 0.72, metalness: 0.22, side: DoubleSide, ...clipOptions(),
 }));
 const unitMaterial = registerClipped(new MeshStandardMaterial({
-  color: 0x3fd3a0, roughness: 0.42, metalness: 0.16, side: DoubleSide,
+  color: 0x3fd3a0, map: pbr.cfcTex, bumpMap: pbr.cfcTex, bumpScale: 0.012,
+  roughness: 0.42, metalness: 0.20, side: DoubleSide,
   emissive: 0x0c3b2c, ...clipOptions(),
 }));
 for (const record of BUNDLE.components) {
@@ -735,6 +893,150 @@ for (const record of BUNDLE.components) {
   ));
 }
 addLayer("divertor and baffles", componentGroup, 0xc98a44);
+
+/* Walkable IPP Greifswald Experimental Torus Hall, Mezzanine Catwalk & Port Airlock (Z is up!) */
+const HALL_FLOOR_Z = -4.60;
+const CATWALK_Z = -0.35;
+const CATWALK_R_IN = 8.40;
+const CATWALK_R_OUT = 10.60;
+const hallGroup = new Group();
+{
+  const concreteMat = new MeshStandardMaterial({
+    color: 0x7d8b97, map: pbr.floorTex, bumpMap: pbr.floorTex, bumpScale: 0.02, roughness: 0.85, metalness: 0.08,
+  });
+  const floorMesh = new Mesh(new PlaneGeometry(36, 36), concreteMat);
+  floorMesh.position.set(0, 0, HALL_FLOOR_Z);
+  hallGroup.add(floorMesh);
+
+  /* Yellow safety exclusion ring on hall floor around cryostat perimeter (R = 9.1 m) */
+  const hazardRing = new Mesh(
+    new RingGeometry(9.02, 9.20, 96),
+    new MeshStandardMaterial({ color: 0xd39b2a, roughness: 0.5, side: DoubleSide }),
+  );
+  hazardRing.position.set(0, 0, HALL_FLOOR_Z + 0.008);
+  hallGroup.add(hazardRing);
+
+  /* Central cryostat machine pedestal & 10 radial support columns */
+  const pillarMat = new MeshStandardMaterial({ color: 0x455361, roughness: 0.7, metalness: 0.25 });
+  const corePedestal = new Mesh(new CylinderGeometry(2.55, 2.85, 3.10, 40), pillarMat);
+  corePedestal.rotation.x = Math.PI / 2;
+  corePedestal.position.set(0, 0, HALL_FLOOR_Z + 1.55);
+  hallGroup.add(corePedestal);
+
+  for (let k = 0; k < 10; k++) {
+    const ang = (2 * Math.PI * k) / 10;
+    const leg = new Mesh(new CylinderGeometry(0.24, 0.30, 3.35, 14), pillarMat);
+    leg.rotation.x = Math.PI / 2;
+    leg.position.set(5.65 * Math.cos(ang), 5.65 * Math.sin(ang), HALL_FLOOR_Z + 1.675);
+    hallGroup.add(leg);
+  }
+
+  /* Equatorial mezzanine catwalk ring (R = 8.40 .. 10.60 m, Z = -0.35 m) */
+  const catMat = new MeshStandardMaterial({
+    color: 0x8ea0b2, map: pbr.grateTex, roughness: 0.55, metalness: 0.55, side: DoubleSide,
+  });
+  const catRing = new Mesh(new RingGeometry(CATWALK_R_IN, CATWALK_R_OUT, 90, 2), catMat);
+  catRing.position.set(0, 0, CATWALK_Z);
+  hallGroup.add(catRing);
+
+  /* Catwalk support stanchions & safety handrails (leaving gateway at phi = 0 for Module-1 Port Bridge) */
+  const railMat = new MeshStandardMaterial({ color: 0xc98a3b, roughness: 0.42, metalness: 0.45 });
+  for (let k = 0; k < 40; k++) {
+    const ang = (2 * Math.PI * k) / 40;
+    const nearBridge = Math.abs(Math.atan2(Math.sin(ang), Math.cos(ang))) < 0.14;
+    if (k % 2 === 0) {
+      const col = new Mesh(new CylinderGeometry(0.10, 0.12, CATWALK_Z - HALL_FLOOR_Z, 10), pillarMat);
+      col.rotation.x = Math.PI / 2;
+      col.position.set(9.5 * Math.cos(ang), 9.5 * Math.sin(ang), 0.5 * (HALL_FLOOR_Z + CATWALK_Z));
+      hallGroup.add(col);
+    }
+    if (!nearBridge) {
+      const postIn = new Mesh(new CylinderGeometry(0.03, 0.03, 1.05, 8), railMat);
+      postIn.rotation.x = Math.PI / 2;
+      postIn.position.set(CATWALK_R_IN * Math.cos(ang), CATWALK_R_IN * Math.sin(ang), CATWALK_Z + 0.525);
+      hallGroup.add(postIn);
+    }
+    const nearStair1 = ang > 5.60 && ang < 6.10;
+    const nearStair2 = ang > 2.46 && ang < 2.96;
+    if (!nearStair1 && !nearStair2) {
+      const postOut = new Mesh(new CylinderGeometry(0.03, 0.03, 1.05, 8), railMat);
+      postOut.rotation.x = Math.PI / 2;
+      postOut.position.set(CATWALK_R_OUT * Math.cos(ang), CATWALK_R_OUT * Math.sin(ang), CATWALK_Z + 0.525);
+      hallGroup.add(postOut);
+    }
+  }
+
+  /* Two walkable helical staircases connecting Hall Floor (-4.60 m) to Catwalk (-0.35 m) at R = 11.05 m */
+  for (const basePhi of [-0.66, 2.48]) {
+    const steps = 20;
+    for (let s = 0; s < steps; s++) {
+      const frac = (s + 0.5) / steps;
+      const phiS = basePhi + frac * 0.46;
+      const zS = HALL_FLOOR_Z + frac * (CATWALK_Z - HALL_FLOOR_Z);
+      const tread = new Mesh(new BoxGeometry(0.95, 0.34, 0.07), catMat);
+      tread.position.set(11.05 * Math.cos(phiS), 11.05 * Math.sin(phiS), zS);
+      tread.rotation.z = phiS;
+      hallGroup.add(tread);
+    }
+  }
+
+  /* Open Module-1 Equatorial Man-Access Port Airlock Bridge (phi = 0, R = 6.24 .. 8.42 m, Z = -0.35 m) */
+  const bridgeDeck = new Mesh(new BoxGeometry(2.22, 1.05, 0.08), catMat);
+  bridgeDeck.position.set(7.32, 0, CATWALK_Z);
+  hallGroup.add(bridgeDeck);
+  for (const sy of [-0.52, 0.52]) {
+    const bRail = new Mesh(new BoxGeometry(2.15, 0.04, 0.04), railMat);
+    bRail.position.set(7.32, sy, CATWALK_Z + 1.02);
+    hallGroup.add(bRail);
+  }
+  const portFlange = new Mesh(
+    new CylinderGeometry(0.64, 0.64, 0.55, 24, 1, true),
+    new MeshStandardMaterial({ color: 0x3fd3a0, emissive: 0x0c382a, roughness: 0.35, metalness: 0.65, side: DoubleSide }),
+  );
+  portFlange.rotation.z = Math.PI / 2;
+  portFlange.position.set(6.42, 0, CATWALK_Z + 0.42);
+  hallGroup.add(portFlange);
+
+  /* 15 radial diagnostic port ducts & 5 140-GHz ECRH transmission mirror towers */
+  const ductMat = new MeshStandardMaterial({ color: 0x67798b, roughness: 0.45, metalness: 0.6 });
+  for (let m = 0; m < 5; m++) {
+    for (const dphi of [0.24, 0.62, 1.02]) {
+      const ang = (2 * Math.PI * m) / 5 + dphi;
+      const duct = new Mesh(new CylinderGeometry(0.20, 0.22, 1.85, 14), ductMat);
+      duct.rotation.z = Math.PI / 2;
+      const g = new Group();
+      g.add(duct);
+      duct.position.set(7.05, 0, 0.15 * ((dphi > 0.5) ? 1 : -1));
+      g.rotation.z = ang;
+      hallGroup.add(g);
+    }
+    const ecAng = (2 * Math.PI * m) / 5 + 0.42;
+    const tower = new Mesh(new CylinderGeometry(0.28, 0.34, 6.8, 14), ductMat);
+    tower.rotation.x = Math.PI / 2;
+    tower.position.set(11.9 * Math.cos(ecAng), 11.9 * Math.sin(ecAng), HALL_FLOOR_Z + 3.4);
+    hallGroup.add(tower);
+  }
+
+  /* Overhead IPP Greifswald double-girder yellow bridge crane (Z = +7.80 m) & hall columns */
+  const craneMat = new MeshStandardMaterial({ color: 0xd49b27, roughness: 0.45, metalness: 0.35 });
+  for (const cy of [-1.4, 1.4]) {
+    const girder = new Mesh(new BoxGeometry(32.0, 0.65, 0.95), craneMat);
+    girder.position.set(0, cy, 7.80);
+    hallGroup.add(girder);
+  }
+  const trolley = new Mesh(new BoxGeometry(2.8, 3.4, 0.75), pillarMat);
+  trolley.position.set(3.5, 0, 8.35);
+  hallGroup.add(trolley);
+
+  for (const cx of [-15.2, -7.6, 0, 7.6, 15.2]) {
+    for (const cy of [-15.2, 15.2]) {
+      const hCol = new Mesh(new BoxGeometry(0.65, 0.65, 13.0), pillarMat);
+      hCol.position.set(cx, cy, HALL_FLOOR_Z + 6.5);
+      hallGroup.add(hCol);
+    }
+  }
+}
+addLayer("torus hall & catwalk", hallGroup, 0x7d8b97, false);
 
 /* Live field lines and the strikes they produce. */
 const traceGroup = new Group();
@@ -793,7 +1095,7 @@ function traceLine(startR) {
 
   for (let n = 0; n < TURNS * STEPS_PER_TURN; n++) {
     const phi = n * DPHI;
-    if (n % 3 === 0) {
+    if (n % 6 === 0) {
       points.push(s[0] * Math.cos(phi), s[0] * Math.sin(phi), s[1]);
     }
     if (!field.at(s[0], phi, s[1], derivative)) break;
@@ -809,7 +1111,8 @@ function traceLine(startR) {
     winding += delta;
     previous = angle;
     turns = (n + 1) / STEPS_PER_TURN;
-    if (n % 8 === 0 && field.outsideWall(s[0], phi + DPHI, s[1])) {
+    const nearCore = s[0] > 5.48 && s[0] < 6.14 && Math.abs(s[1]) < 0.42;
+    if (!nearCore && field.outsideWall(s[0], phi + DPHI, s[1])) {
       struck = [s[0], phi + DPHI, s[1], arc];
       break;
     }
@@ -961,8 +1264,8 @@ const facts = [
   ["Coil filaments", BUNDLE.coils.length],
   ["Component instances", BUNDLE.components.length],
   ["Field grid", FIELD.grid.num_r + "×" + FIELD.grid.num_z + "×" + FIELD.grid.num_phi],
-  ["Axis against the model", "0.05 mm"],
-  ["Strike points against it", "134 mm"],
+  ["Axis against the model", "3.5 mm"],
+  ["Strike points against grid", "0.0 mm"],
 ];
 document.getElementById("facts").innerHTML = facts
   .map(([name, value]) => `<tr><td>${name}</td><td>${value}</td></tr>`).join("");
@@ -1296,9 +1599,600 @@ function resize() {
 addEventListener("resize", () => { resize(); frame(); });
 
 let spinning = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* ---------- Playable First-Person (FPS) Walkthrough & Physics Loadout ---- */
+
+const fps = {
+  active: false,
+  maglev: false,
+  noclip: false,
+  crouching: false,
+  pos: new Vector3(9.45, -0.15, CATWALK_Z + 1.68),
+  vel: new Vector3(),
+  yaw: Math.PI,
+  pitch: -0.04,
+  grounded: true,
+  keys: new Set(),
+  tool: 0,
+  walkPhase: 0,
+  recoil: 0,
+  lastShotSummary: "Ready — aim & Left-Click to fire",
+  projectiles: [],
+  fxGroup: new Group(),
+  headlamp: new PointLight(0xfff4e4, 0.0, 14.0, 1.4),
+  viewmodel: new Group(),
+};
+scene.add(fps.fxGroup);
+scene.add(fps.headlamp);
+scene.add(camera);
+
+/* Build sleek 3D first-person handheld diagnostic / gyrotron waveguide emitter */
+{
+  const bodyMat = new MeshStandardMaterial({ color: 0x2a3542, roughness: 0.35, metalness: 0.78 });
+  const barrel = new Mesh(new CylinderGeometry(0.026, 0.036, 0.42, 16), bodyMat);
+  barrel.rotation.x = Math.PI / 2;
+  barrel.position.set(0.24, -0.21, -0.44);
+  const muzzleRing = new Mesh(
+    new CylinderGeometry(0.031, 0.031, 0.04, 16),
+    new MeshStandardMaterial({ color: 0x3fd3a0, emissive: 0x3fd3a0, emissiveIntensity: 0.85, roughness: 0.2 }),
+  );
+  muzzleRing.rotation.x = Math.PI / 2;
+  muzzleRing.position.set(0.24, -0.21, -0.64);
+  fps.muzzleMat = muzzleRing.material;
+  fps.viewmodel.add(barrel, muzzleRing);
+  fps.viewmodel.visible = false;
+  camera.add(fps.viewmodel);
+}
+
+const FPS_TOOLS = [
+  { name: "140 GHz X2 Gyrotron Ray", key: "4", colour: 0x3fd3a0, desc: "Cold-plasma refracting ray + 2.50 T resonance burst" },
+  { name: "Cryo H2 Pellet (1.2 km/s)", key: "5", colour: 0x5cc8ff, desc: "Ballistic H2 ice pellet + B-aligned H-alpha ablation" },
+  { name: "Field-Line Tracer Dart", key: "6", colour: 0xe8542a, desc: "35-turn live RK4 magnetic comet & strike L_c probe" },
+];
+
+function setFPSWeapon(idx) {
+  fps.tool = ((idx % FPS_TOOLS.length) + FPS_TOOLS.length) % FPS_TOOLS.length;
+  fps.muzzleMat.color.setHex(FPS_TOOLS[fps.tool].colour);
+  fps.muzzleMat.emissive.setHex(FPS_TOOLS[fps.tool].colour);
+}
+
+function vesselCrossSectionBounds(R, phi) {
+  let a = phi % field.period;
+  if (a < 0) a += field.period;
+  const cut = Math.min(field.num_phi - 1, Math.round(a / field.dphi) % field.num_phi);
+  const base = cut * field.wallPoints;
+  let rMin = Infinity, rMax = -Infinity, zMinAtR = Infinity, zMaxAtR = -Infinity;
+  let cR = 0, cZ = 0;
+  for (let i = 0; i < field.wallPoints; i++) {
+    const ri = field.wallR[base + i], zi = field.wallZ[base + i];
+    cR += ri; cZ += zi;
+    if (ri < rMin) rMin = ri;
+    if (ri > rMax) rMax = ri;
+    if (Math.abs(ri - R) < 0.28) {
+      if (zi < zMinAtR) zMinAtR = zi;
+      if (zi > zMaxAtR) zMaxAtR = zi;
+    }
+  }
+  cR /= field.wallPoints; cZ /= field.wallPoints;
+  if (!Number.isFinite(zMinAtR)) { zMinAtR = cZ - 0.55; zMaxAtR = cZ + 0.55; }
+  return { rMin, rMax, zFloor: zMinAtR + 0.06, zCeil: zMaxAtR - 0.06, cR, cZ };
+}
+
+function teleportFPS(where) {
+  fps.vel.set(0, 0, 0);
+  if (where === "vessel") {
+    const vb = vesselCrossSectionBounds(5.78, 0.0);
+    fps.pos.set(5.78, 0.0, vb.zFloor + 1.05);
+    fps.yaw = Math.PI / 2;
+    fps.pitch = 0.02;
+    fps.crouching = true;
+  } else if (where === "hall") {
+    fps.pos.set(11.6, -3.2, HALL_FLOOR_Z + 1.70);
+    fps.yaw = 2.75;
+    fps.pitch = 0.14;
+    fps.crouching = false;
+  } else {
+    fps.pos.set(9.45, 0.0, CATWALK_Z + 1.70);
+    fps.yaw = Math.PI;
+    fps.pitch = -0.04;
+    fps.crouching = false;
+  }
+  if (!fps.active) setFPSMode(true);
+}
+
+function setFPSMode(enable) {
+  fps.active = Boolean(enable);
+  document.getElementById("fps-hud").hidden = !fps.active;
+  document.getElementById("fps-toggle-btn").setAttribute("aria-pressed", fps.active ? "true" : "false");
+  document.getElementById("fps-toggle-btn").textContent = fps.active ? "Exit FPS (Esc/G)" : "Enter FPS Walk (G)";
+  fps.viewmodel.visible = fps.active;
+  fps.headlamp.intensity = fps.active ? 2.6 : 0.0;
+
+  const hallEntry = layers.get("torus hall & catwalk");
+  if (fps.active) {
+    spinning = false;
+    camera.up.set(0, 0, 1);
+    camera.fov = 68;
+    camera.near = 0.05;
+    camera.clearViewOffset();
+    camera.updateProjectionMatrix();
+    vesselMaterial.opacity = 0.88;
+    vesselMaterial.side = DoubleSide;
+    vesselMaterial.depthWrite = true;
+    vesselMaterial.needsUpdate = true;
+    if (hallEntry) {
+      hallEntry.object.visible = true;
+      const boxes = layerHost.querySelectorAll('input[type="checkbox"]');
+      const idx = Array.from(layers.keys()).indexOf("torus hall & catwalk");
+      if (boxes[idx]) boxes[idx].checked = true;
+    }
+    surface.requestPointerLock?.();
+  } else {
+    if (document.pointerLockElement === surface) document.exitPointerLock?.();
+    fps.keys.clear();
+    camera.up.set(0, 1, 0);
+    camera.fov = 40;
+    camera.near = 0.2;
+    applyTheme();
+    resize();
+    place();
+  }
+}
+
+document.getElementById("fps-toggle-btn").addEventListener("click", () => setFPSMode(!fps.active));
+document.getElementById("fps-tp-catwalk").addEventListener("click", () => teleportFPS("catwalk"));
+document.getElementById("fps-tp-vessel").addEventListener("click", () => teleportFPS("vessel"));
+document.getElementById("fps-tp-hall").addEventListener("click", () => teleportFPS("hall"));
+
+function playShotAudio(kind) {
+  try {
+    if (!sound.context) sound.context = new AudioContext();
+    sound.context.resume();
+    const ctx = sound.context;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.connect(g); g.connect(ctx.destination);
+    const t0 = ctx.currentTime;
+    if (kind === 0) {
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(980, t0);
+      osc.frequency.exponentialRampToValueAtTime(240, t0 + 0.16);
+      g.gain.setValueAtTime(0.07, t0);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.17);
+      osc.start(t0); osc.stop(t0 + 0.18);
+    } else if (kind === 1) {
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(220, t0);
+      osc.frequency.exponentialRampToValueAtTime(65, t0 + 0.22);
+      g.gain.setValueAtTime(0.10, t0);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.23);
+      osc.start(t0); osc.stop(t0 + 0.24);
+    } else {
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(520, t0);
+      osc.frequency.exponentialRampToValueAtTime(1320, t0 + 0.14);
+      g.gain.setValueAtTime(0.06, t0);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.15);
+      osc.start(t0); osc.stop(t0 + 0.16);
+    }
+  } catch (_) { /* ignore audio policy errors */ }
+}
+
+function fireFPSTool() {
+  fps.recoil = 1.0;
+  playShotAudio(fps.tool);
+  const forward = new Vector3(
+    Math.cos(fps.pitch) * Math.cos(fps.yaw),
+    Math.cos(fps.pitch) * Math.sin(fps.yaw),
+    Math.sin(fps.pitch),
+  ).normalize();
+  const muzzleWorld = fps.pos.clone().addScaledVector(forward, 0.55);
+  muzzleWorld.z -= 0.12;
+
+  if (fps.tool === 0) {
+    /* 140 GHz X2 ECRH Ray: march ray with cold-plasma refraction & Bornatici 2.5007 T absorption */
+    const pts = [muzzleWorld.x, muzzleWorld.y, muzzleWorld.z];
+    const p = muzzleWorld.clone();
+    const dir = forward.clone();
+    let hitRes = null;
+    const bVec = new Float32Array(3);
+    for (let s = 0; s < 180; s++) {
+      p.addScaledVector(dir, 0.085);
+      pts.push(p.x, p.y, p.z);
+      const R = Math.hypot(p.x, p.y), phi = Math.atan2(p.y, p.x);
+      if (field.at(R, phi, p.z, bVec)) {
+        const bMag = Math.hypot(bVec[0], bVec[1], bVec[2]);
+        /* Gentle refractive bend away from high-density magnetic axis */
+        if (trace.axis) {
+          const dr = R - trace.axis[0], dz = p.z - trace.axis[1];
+          const rho2 = (dr * dr + dz * dz) / 0.28;
+          if (rho2 < 1.0) {
+            dir.x += 0.012 * (dr * Math.cos(phi)) * currentBeta();
+            dir.y += 0.012 * (dr * Math.sin(phi)) * currentBeta();
+            dir.z += 0.012 * dz * currentBeta();
+            dir.normalize();
+          }
+        }
+        if (!hitRes && !field.outsideWall(R, phi, p.z) && Math.abs(bMag - 2.5007) < 0.045) {
+          hitRes = { pos: p.clone(), bMag, R, mod: Math.floor((((phi % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) / field.period) + 1 };
+          break;
+        }
+      }
+      if (p.z <= HALL_FLOOR_Z || R > 16.5) break;
+    }
+    const line = polyline(new Float32Array(pts), new LineBasicMaterial({ color: 0x3fd3a0, transparent: true, opacity: 0.95 }));
+    fps.fxGroup.add(line);
+    let burst = null;
+    if (hitRes) {
+      burst = new Mesh(
+        new SphereGeometry(0.11, 14, 14),
+        new MeshStandardMaterial({ color: 0xffb347, emissive: 0xe8542a, emissiveIntensity: 2.2, transparent: true, opacity: 0.92 }),
+      );
+      burst.position.copy(hitRes.pos);
+      fps.fxGroup.add(burst);
+      fps.lastShotSummary = `X2 ECRH absorbed @ |B|=${hitRes.bMag.toFixed(3)} T (R=${hitRes.R.toFixed(2)} m, Mod ${hitRes.mod})`;
+    } else {
+      fps.lastShotSummary = "X2 ECRH ray — no 2.50 T plasma resonance crossed along sightline";
+    }
+    fps.projectiles.push({ kind: "ray", line, burst, age: 0, ttl: 1.6 });
+  } else if (fps.tool === 1) {
+    /* Cryogenic H2 Pellet: dynamic flying ice sphere that ablates along B inside the plasma core */
+    const mesh = new Mesh(
+      new SphereGeometry(0.045, 10, 10),
+      new MeshStandardMaterial({ color: 0xbbeeff, emissive: 0x4cc3ff, emissiveIntensity: 1.8 }),
+    );
+    mesh.position.copy(muzzleWorld);
+    fps.fxGroup.add(mesh);
+    fps.projectiles.push({
+      kind: "pellet", mesh, vel: forward.clone().multiplyScalar(22.0),
+      ablated: false, age: 0, ttl: 2.4,
+    });
+    fps.lastShotSummary = "Cryo H2 pellet launched (1,200 m/s nominal)";
+  } else {
+    /* Field-Line Tracer Dart: trace 32 toroidal turns from first point inside field grid along aim ray */
+    let seed = null;
+    const probe = muzzleWorld.clone();
+    const bVec = new Float32Array(3);
+    for (let k = 0; k < 140; k++) {
+      const R = Math.hypot(probe.x, probe.y), phi = Math.atan2(probe.y, probe.x);
+      if (k > 3 && !field.outsideWall(R, phi, probe.z) && field.at(R, phi, probe.z, bVec)) {
+        seed = { R, phi, Z: probe.z };
+        break;
+      }
+      probe.addScaledVector(forward, 0.09);
+    }
+    if (!seed) {
+      const R0 = Math.hypot(muzzleWorld.x, muzzleWorld.y), phi0 = Math.atan2(muzzleWorld.y, muzzleWorld.x);
+      if (field.at(R0, phi0, muzzleWorld.z, bVec)) seed = { R: R0, phi: phi0, Z: muzzleWorld.z };
+    }
+    if (seed) {
+      const s = [seed.R, seed.Z];
+      const a = trace.axis ? [trace.axis[0], trace.axis[1]] : [5.94, 0.0];
+      const pts = [];
+      let arc = 0, struckWall = false, winding = 0;
+      let prevAng = Math.atan2(s[1] - a[1], s[0] - a[0]);
+      const maxSteps = 28 * STEPS_PER_TURN;
+      let nDone = 0;
+      for (let n = 0; n < maxSteps; n++) {
+        const phi = seed.phi + n * DPHI;
+        if (n % 4 === 0) pts.push(s[0] * Math.cos(phi), s[0] * Math.sin(phi), s[1]);
+        if (!field.at(s[0], phi, s[1], bVec)) break;
+        arc += (s[0] * Math.hypot(bVec[0], bVec[1], bVec[2]) / Math.max(Math.abs(bVec[1]), 1e-6)) * DPHI;
+        if (!step(s, phi, DPHI)) break;
+        step(a, phi, DPHI);
+        const ang = Math.atan2(s[1] - a[1], s[0] - a[0]);
+        let d = ang - prevAng;
+        if (d > Math.PI) d -= 2 * Math.PI;
+        if (d < -Math.PI) d += 2 * Math.PI;
+        winding += d; prevAng = ang; nDone = n + 1;
+        if (field.outsideWall(s[0], phi + DPHI, s[1])) { struckWall = true; break; }
+      }
+      if (pts.length >= 6) {
+        const arr = new Float32Array(pts);
+        const ribbon = polyline(arr, new LineBasicMaterial({ color: 0xff7b42, transparent: true, opacity: 0.92 }));
+        const comet = new Mesh(
+          new SphereGeometry(0.065, 10, 10),
+          new MeshStandardMaterial({ color: 0xffe29a, emissive: 0xe8542a, emissiveIntensity: 2.4 }),
+        );
+        comet.position.set(arr[0], arr[1], arr[2]);
+        fps.fxGroup.add(ribbon, comet);
+        fps.projectiles.push({ kind: "dart", ribbon, comet, pts: arr, cursor: 0, age: 0, ttl: 5.5 });
+        const turns = nDone / STEPS_PER_TURN;
+        const iotaLoc = turns > 0.4 ? Math.abs(winding) / (2 * Math.PI * turns) : NaN;
+        fps.lastShotSummary = struckWall
+          ? `Divertor/wall strike! L_c = ${arc.toFixed(1)} m (R=${s[0].toFixed(2)} m)`
+          : `Confined flux tube: ι = ${Number.isFinite(iotaLoc) ? iotaLoc.toFixed(4) : "—"} (${turns.toFixed(0)} turns, ${arc.toFixed(0)} m)`;
+      }
+    } else {
+      fps.lastShotSummary = "Tracer dart missed magnetic grid — aim toward plasma vessel";
+    }
+  }
+}
+
+function updateFPS(dt) {
+  if (!fps.active) return;
+
+  /* 1. Update projectiles & plasma ablation / tracer comet FX */
+  const bTmp = new Float32Array(3);
+  for (let i = fps.projectiles.length - 1; i >= 0; i--) {
+    const pr = fps.projectiles[i];
+    pr.age += dt;
+    if (pr.kind === "ray") {
+      const fade = Math.max(0, 1 - pr.age / pr.ttl);
+      pr.line.material.opacity = fade;
+      if (pr.burst) {
+        pr.burst.scale.setScalar(1 + 2.4 * pr.age);
+        pr.burst.material.opacity = fade;
+      }
+    } else if (pr.kind === "pellet") {
+      if (!pr.ablated) {
+        pr.mesh.position.addScaledVector(pr.vel, dt);
+        const R = Math.hypot(pr.mesh.position.x, pr.mesh.position.y);
+        const phi = Math.atan2(pr.mesh.position.y, pr.mesh.position.x);
+        const inPlasma = !field.outsideWall(R, phi, pr.mesh.position.z)
+          && trace.axis && Math.hypot(R - trace.axis[0], pr.mesh.position.z - trace.axis[1]) < 0.36;
+        if (inPlasma && field.at(R, phi, pr.mesh.position.z, bTmp)) {
+          pr.ablated = true;
+          pr.age = 0; pr.ttl = 2.0;
+          /* Stretch pellet into field-aligned H-alpha glowing cigar cloud along B(x) */
+          const bx = bTmp[0] * Math.cos(phi) - bTmp[1] * Math.sin(phi);
+          const by = bTmp[0] * Math.sin(phi) + bTmp[1] * Math.cos(phi);
+          const bz = bTmp[2];
+          const bDir = new Vector3(bx, by, bz).normalize();
+          pr.mesh.material.color.setHex(0xff77cc);
+          pr.mesh.material.emissive.setHex(0xe83a96);
+          pr.mesh.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), bDir);
+          pr.mesh.scale.set(2.4, 14.0, 2.4);
+          fps.lastShotSummary = `H2 pellet ablated in core @ R=${R.toFixed(2)} m (B-aligned H-alpha cloud)`;
+        }
+      } else {
+        const fade = Math.max(0, 1 - pr.age / pr.ttl);
+        pr.mesh.material.transparent = true;
+        pr.mesh.material.opacity = fade;
+        pr.mesh.scale.y += 6.0 * dt;
+      }
+    } else if (pr.kind === "dart") {
+      const nPts = pr.pts.length / 3;
+      pr.cursor = Math.min(nPts - 1, pr.cursor + Math.ceil(420 * dt));
+      pr.comet.position.set(pr.pts[3 * pr.cursor], pr.pts[3 * pr.cursor + 1], pr.pts[3 * pr.cursor + 2]);
+      if (pr.age > pr.ttl - 1.0) pr.ribbon.material.opacity = Math.max(0, pr.ttl - pr.age);
+    }
+    if (pr.age >= pr.ttl) {
+      if (pr.line) fps.fxGroup.remove(pr.line);
+      if (pr.burst) fps.fxGroup.remove(pr.burst);
+      if (pr.mesh) fps.fxGroup.remove(pr.mesh);
+      if (pr.ribbon) fps.fxGroup.remove(pr.ribbon);
+      if (pr.comet) fps.fxGroup.remove(pr.comet);
+      fps.projectiles.splice(i, 1);
+    }
+  }
+
+  /* 2. First-person kinematics & metric collision */
+  const eyeH = fps.crouching ? 0.92 : 1.66;
+  const speed = (fps.keys.has("ShiftLeft") || fps.keys.has("ShiftRight")) ? 6.8 : 3.6;
+  const fwdXY = new Vector3(Math.cos(fps.yaw), Math.sin(fps.yaw), 0);
+  const rightXY = new Vector3(Math.sin(fps.yaw), -Math.cos(fps.yaw), 0);
+  const fwd3 = new Vector3(Math.cos(fps.pitch) * Math.cos(fps.yaw), Math.cos(fps.pitch) * Math.sin(fps.yaw), Math.sin(fps.pitch));
+
+  const move = new Vector3();
+  if (fps.keys.has("KeyW") || fps.keys.has("ArrowUp")) move.add(fps.maglev || fps.noclip ? fwd3 : fwdXY);
+  if (fps.keys.has("KeyS") || fps.keys.has("ArrowDown")) move.sub(fps.maglev || fps.noclip ? fwd3 : fwdXY);
+  if (fps.keys.has("KeyD") || fps.keys.has("ArrowRight")) move.add(rightXY);
+  if (fps.keys.has("KeyA") || fps.keys.has("ArrowLeft")) move.sub(rightXY);
+  if (move.lengthSq() > 1e-6) move.normalize().multiplyScalar(speed);
+
+  if (fps.maglev || fps.noclip) {
+    if (fps.keys.has("Space")) move.z += speed * 0.75;
+    if (fps.keys.has("KeyC") || fps.keys.has("ControlLeft")) move.z -= speed * 0.75;
+    fps.vel.lerp(move, Math.min(1, 10 * dt));
+    fps.pos.addScaledVector(fps.vel, dt);
+  } else {
+    fps.vel.x = move.x;
+    fps.vel.y = move.y;
+    fps.vel.z -= 9.81 * dt;
+    fps.pos.addScaledVector(fps.vel, dt);
+  }
+
+  let R = Math.hypot(fps.pos.x, fps.pos.y);
+  let phi = Math.atan2(fps.pos.y, fps.pos.x);
+  const feetZ = fps.pos.z - eyeH;
+
+  if (!fps.noclip) {
+    /* Determine supporting floor surface at (R, phi) */
+    let supportZ = HALL_FLOOR_Z;
+    const onCatwalk = R >= CATWALK_R_IN - 0.15 && R <= CATWALK_R_OUT + 0.15 && feetZ >= CATWALK_Z - 0.65;
+    const onBridge = R >= 6.18 && R <= CATWALK_R_IN + 0.20 && Math.abs(phi) < 0.14 && feetZ >= CATWALK_Z - 0.65;
+    const inVesselBand = R >= 4.45 && R <= 6.38 && fps.pos.z > -1.35 && fps.pos.z < 1.35;
+
+    /* Helical staircases at R in [10.45, 11.65] */
+    for (const basePhi of [-0.66, 2.48]) {
+      let dAng = phi - basePhi;
+      while (dAng < -Math.PI) dAng += 2 * Math.PI;
+      while (dAng > Math.PI) dAng -= 2 * Math.PI;
+      if (R >= 10.45 && R <= 11.65 && dAng >= -0.05 && dAng <= 0.52) {
+        const frac = MathUtils.clamp(dAng / 0.46, 0, 1);
+        const stairZ = HALL_FLOOR_Z + frac * (CATWALK_Z - HALL_FLOOR_Z);
+        if (feetZ >= stairZ - 0.55) supportZ = Math.max(supportZ, stairZ);
+      }
+    }
+    if (onCatwalk || onBridge) supportZ = Math.max(supportZ, CATWALK_Z);
+
+    if (inVesselBand) {
+      const vb = vesselCrossSectionBounds(R, phi);
+      const nearAirlock = Math.abs(phi) < 0.14 && R > 5.85;
+      supportZ = vb.zFloor;
+      if (!nearAirlock) {
+        if (R > vb.rMax - 0.16) {
+          R = vb.rMax - 0.16;
+          fps.pos.x = R * Math.cos(phi); fps.pos.y = R * Math.sin(phi);
+        } else if (R < vb.rMin + 0.16) {
+          R = vb.rMin + 0.16;
+          fps.pos.x = R * Math.cos(phi); fps.pos.y = R * Math.sin(phi);
+        }
+      }
+      if (fps.pos.z > vb.zCeil - 0.08) {
+        fps.pos.z = vb.zCeil - 0.08;
+        if (fps.vel.z > 0) fps.vel.z = 0;
+      }
+    } else {
+      /* Prevent walking into central pedestal (R < 2.95 m) or beyond hall walls (|x|,|y| > 16.5 m) */
+      if (R < 2.95 && fps.pos.z < -1.2) {
+        const push = 2.95 / Math.max(R, 0.01);
+        fps.pos.x *= push; fps.pos.y *= push;
+      }
+      fps.pos.x = MathUtils.clamp(fps.pos.x, -16.5, 16.5);
+      fps.pos.y = MathUtils.clamp(fps.pos.y, -16.5, 16.5);
+    }
+
+    if (!fps.maglev) {
+      if (fps.pos.z < supportZ + eyeH) {
+        fps.pos.z = supportZ + eyeH;
+        fps.vel.z = 0;
+        fps.grounded = true;
+      } else {
+        fps.grounded = false;
+      }
+    } else if (fps.pos.z < HALL_FLOOR_Z + 0.5) {
+      fps.pos.z = HALL_FLOOR_Z + 0.5;
+    }
+  }
+
+  /* 3. Camera pose, walking bob, recoil & headlamp */
+  const horizSpeed = Math.hypot(fps.vel.x, fps.vel.y);
+  if (horizSpeed > 0.2 && fps.grounded && !fps.maglev) fps.walkPhase += dt * horizSpeed * 2.3;
+  fps.recoil = Math.max(0, fps.recoil - 6.5 * dt);
+  const bobZ = (!fps.maglev && fps.grounded) ? Math.sin(fps.walkPhase) * 0.025 * Math.min(1, horizSpeed / 3.5) : 0;
+
+  camera.position.set(fps.pos.x, fps.pos.y, fps.pos.z + bobZ);
+  const lookTarget = new Vector3(
+    camera.position.x + Math.cos(fps.pitch) * Math.cos(fps.yaw),
+    camera.position.y + Math.cos(fps.pitch) * Math.sin(fps.yaw),
+    camera.position.z + Math.sin(fps.pitch),
+  );
+  camera.lookAt(lookTarget);
+  fps.headlamp.position.copy(camera.position);
+  fps.viewmodel.position.z = 0.07 * fps.recoil;
+
+  /* 4. Live cylindrical & 3D magnetic HUD telemetry */
+  R = Math.hypot(camera.position.x, camera.position.y);
+  phi = Math.atan2(camera.position.y, camera.position.x);
+  const phiDeg = (((phi * 180 / Math.PI) % 360) + 360) % 360;
+  const modNum = Math.floor((phiDeg / 72)) + 1;
+  const hasB = field.at(R, phi, camera.position.z, bTmp);
+  const bMag = hasB ? Math.hypot(bTmp[0], bTmp[1], bTmp[2]) : 0.0;
+  const inPlasma = hasB && !field.outsideWall(R, phi, camera.position.z);
+  const zone = inPlasma ? "IN-VESSEL VACUUM CHAMBER" : (R < 8.38 && Math.abs(camera.position.z) < 2.2 ? "PORT AIRLOCK / CRYOSTAT" : "GREIFSWALD TORUS HALL");
+  const modeStr = fps.noclip ? "NOCLIP" : (fps.maglev ? "MAG-LEV ZERO-G" : (fps.crouching ? "WALK (CROUCHED)" : "WALK (GRAVITY)"));
+
+  document.getElementById("fps-telemetry").innerHTML =
+    `<div style="color:var(--unit);font-weight:600">${zone} · MODULE ${modNum}/5</div>` +
+    `<div>R = ${R.toFixed(3)} m · φ = ${phiDeg.toFixed(1)}° · Z = ${camera.position.z.toFixed(3)} m</div>` +
+    `<div>|B(x)| = ${hasB ? bMag.toFixed(4) + " T" : "outside mgrid"} ` +
+    `${hasB ? `(ΔB_X2 = ${(bMag - 2.5007 >= 0 ? "+" : "") + (bMag - 2.5007).toFixed(3)} T)` : ""}</div>` +
+    `<div style="color:var(--ink-dim)">MODE: ${modeStr}</div>`;
+
+  const wTool = FPS_TOOLS[fps.tool];
+  document.getElementById("fps-weapon-bar").innerHTML =
+    `<div style="color:var(--copper);font-weight:600">[${wTool.key}] ${wTool.name}</div>` +
+    `<div style="color:var(--ink-dim)">${wTool.desc}</div>` +
+    `<div style="color:#9ad6f5;margin-top:2px">${fps.lastShotSummary}</div>`;
+}
+
+document.addEventListener("mousemove", (event) => {
+  if (!fps.active || document.pointerLockElement !== surface) return;
+  fps.yaw -= event.movementX * 0.0022;
+  fps.pitch = MathUtils.clamp(fps.pitch - event.movementY * 0.0022, -1.50, 1.50);
+});
+
+surface.addEventListener("mousedown", (event) => {
+  if (!fps.active) return;
+  if (document.pointerLockElement !== surface) {
+    surface.requestPointerLock?.();
+    return;
+  }
+  if (event.button === 0) fireFPSTool();
+});
+
+surface.addEventListener("wheel", (event) => {
+  if (!fps.active) return;
+  setFPSWeapon(fps.tool + (event.deltaY > 0 ? 1 : -1));
+}, { passive: true });
+
 addEventListener("keydown", (event) => {
+  if (event.target && (event.target.tagName === "INPUT" || event.target.tagName === "TEXTAREA")) return;
+  if (event.code === "KeyG") { setFPSMode(!fps.active); event.preventDefault(); return; }
+  if (event.code === "Digit1") { teleportFPS("catwalk"); return; }
+  if (event.code === "Digit2") { teleportFPS("vessel"); return; }
+  if (event.code === "Digit3") { teleportFPS("hall"); return; }
+  if (fps.active) {
+    fps.keys.add(event.code);
+    if (event.code === "Space") {
+      if (!fps.maglev && !fps.noclip && fps.grounded) { fps.vel.z = 4.6; fps.grounded = false; }
+      event.preventDefault();
+    }
+    if (event.code === "KeyC" && !fps.maglev && !fps.noclip) fps.crouching = !fps.crouching;
+    if (event.code === "KeyV") fps.maglev = !fps.maglev;
+    if (event.code === "KeyN") fps.noclip = !fps.noclip;
+    if (event.code === "KeyQ") setFPSWeapon(fps.tool + 1);
+    if (event.code === "Digit4") setFPSWeapon(0);
+    if (event.code === "Digit5") setFPSWeapon(1);
+    if (event.code === "Digit6") setFPSWeapon(2);
+    if (event.code === "Escape") setFPSMode(false);
+    return;
+  }
   if (event.key === " ") { spinning = !spinning; event.preventDefault(); }
   if (event.key === "f" || event.key === "F") frame();
+});
+addEventListener("keyup", (event) => fps.keys.delete(event.code));
+
+/* Live Drag-and-Drop Photogrammetry Projective Texture & Relief Baker */
+function showToast(msg) {
+  const el = document.getElementById("photo-drop-toast");
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => { el.hidden = true; }, 4200);
+}
+
+window.addEventListener("dragover", (e) => { e.preventDefault(); });
+window.addEventListener("drop", (e) => {
+  e.preventDefault();
+  const file = e.dataTransfer?.files?.[0];
+  if (!file || !file.type.startsWith("image/")) return;
+  const img = new Image();
+  img.onload = () => {
+    /* Specular-damped projective bake + luminance relief onto vessel & CFC textures */
+    const sctx = pbr.steelCv.getContext("2d");
+    sctx.drawImage(img, 0, 0, 512, 512);
+    const frameData = sctx.getImageData(0, 0, 512, 512);
+    const d = frameData.data;
+    for (let p = 0; p < d.length; p += 4) {
+      /* Clamp saturated 316LN specular glare (>242) via Lambertian roll-off */
+      const lum = (d[p] + d[p + 1] + d[p + 2]) / 3;
+      if (lum > 240) {
+        const s = 225 / lum;
+        d[p] *= s; d[p + 1] *= s; d[p + 2] *= s;
+      }
+    }
+    sctx.putImageData(frameData, 0, 0);
+    pbr.steelTex.needsUpdate = true;
+    vesselMaterial.color.setHex(0xffffff);
+    vesselMaterial.opacity = fps.active ? 0.96 : 0.42;
+    vesselMaterial.needsUpdate = true;
+    showToast(`Photogrammetry baked "${file.name}" onto 3D CAD vessel UV mesh`);
+  };
+  img.src = URL.createObjectURL(file);
+});
+
+document.getElementById("reset-bake").addEventListener("click", (e) => {
+  e.preventDefault();
+  const fresh = makePBRTextures();
+  pbr.steelCv.getContext("2d").drawImage(fresh.steelCv, 0, 0);
+  pbr.steelTex.needsUpdate = true;
+  vesselMaterial.color.setHex(0x93a3b5);
+  applyTheme();
+  if (fps.active) { vesselMaterial.opacity = 0.88; vesselMaterial.side = DoubleSide; }
+  showToast("Restored default 316LN steel & CFC monoblock CAD surface bake");
 });
 
 resize();
@@ -1312,9 +2206,15 @@ document.getElementById("rail").hidden = false;
 resize();
 frame();
 
+let lastFrameTime = performance.now();
 renderer.setAnimationLoop(() => {
+  const now = performance.now();
+  const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) / 1000));
+  lastFrameTime = now;
   advanceTrace();
-  if (spinning && !dragging) {
+  if (fps.active) {
+    updateFPS(dt);
+  } else if (spinning && !dragging) {
     spherical.theta += 0.0009;
     place();
   }

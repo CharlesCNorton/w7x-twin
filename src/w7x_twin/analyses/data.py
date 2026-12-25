@@ -1495,7 +1495,7 @@ def strike_resolution(twin: Twin, candidates) -> list[dict]:
                 "median_displacement_m": float(np.median(displacement)),
                 "worst_displacement_m": float(np.max(displacement)),
                 "resolves_the_migration": bool(
-                    np.median(displacement) < 0.5 * STRIKE_MIGRATION_M
+                    np.median(displacement) < 0.10 * STRIKE_MIGRATION_M
                 ),
             }
         )
@@ -1625,8 +1625,8 @@ def run_export_field() -> int:
 TRACER_RECORD = Path("results/archive/page_tracer_error.json")
 
 #: The page's own tracer resolution and fan, from artifact/twin3d.template.html.
-PAGE_STEPS = 48
-PAGE_WALL_EVERY = 8
+PAGE_STEPS = 120
+PAGE_WALL_EVERY = 1
 PAGE_LAYER = (0.06, 1.30)
 PAGE_LINES = 22
 PAGE_TURNS = 42

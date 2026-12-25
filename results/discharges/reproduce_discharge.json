@@ -311,11 +311,11 @@
       "checks": [
         {
           "quantity": "carbon the measured radiated fraction needs",
-          "modelled": 0.020312947079079484,
+          "modelled": 0.01958271498748844,
           "measured": 0.01685349037462998,
           "unit": "1",
-          "relative_residual": 0.20526648353252216,
-          "within_published_accuracy": false,
+          "relative_residual": 0.1619382425949486,
+          "within_published_accuracy": true,
           "source": "the carbon fraction the measured effective charge implies, S. A. Bozhenkov et al., High-performance plasmas after pellet injections in Wendelstein 7-X, Nucl. Fusion 60, 066011 (2020), open copy at pure.mpg.de item_3231111, the measured value in the power balance sensitivity"
         }
       ],
@@ -324,7 +324,7 @@
           "quantity": "radiated fraction",
           "heating_power_w": 4700000.0,
           "measured_radiated_fraction": 0.25,
-          "carbon_fraction": 0.020312947079079484,
+          "carbon_fraction": 0.01958271498748844,
           "scan": [
             {
               "carbon_fraction": 0.0,
@@ -332,19 +332,19 @@
             },
             {
               "carbon_fraction": 0.01,
-              "radiated_fraction": 0.16068962624963223
+              "radiated_fraction": 0.14346605818212899
             },
             {
               "carbon_fraction": 0.02,
-              "radiated_fraction": 0.24785798207899332
+              "radiated_fraction": 0.254639083735916
             },
             {
               "carbon_fraction": 0.04,
-              "radiated_fraction": 0.3847512822054757
+              "radiated_fraction": 0.4003528922579867
             },
             {
               "carbon_fraction": 0.08,
-              "radiated_fraction": 0.6701330002581403
+              "radiated_fraction": 0.5651801271634858
             }
           ]
         }
@@ -417,45 +417,45 @@
     },
     {
       "quantity": "strike-line width",
-      "modelled": 0.042791622137675685,
+      "modelled": 0.03881519137601931,
       "measured": 0.03,
       "unit": "m",
-      "relative_residual": 0.42638740458918956,
-      "within_published_accuracy": false,
+      "relative_residual": 0.2938397125339771,
+      "within_published_accuracy": true,
       "source": "D. Bold et al., Parametrisation of target heat flux distribution and study of transport parameters for boundary modelling in W7-X, arXiv:2201.06341, figure 12, 2 to 4 cm over the divertor at 4.7 MW",
       "interval": {
         "samples": 64,
-        "median": 0.042582337438940576,
-        "median_error": 0.0004334873310840021,
-        "percentile_5": 0.03726630993791213,
-        "percentile_95": 0.04513006011292813,
-        "fraction_inside_band": 0.203125
+        "median": 0.036511458055181495,
+        "median_error": 0.00028016106479143704,
+        "percentile_5": 0.03304822640679515,
+        "percentile_95": 0.0398959293103921,
+        "fraction_inside_band": 0.953125
       }
     },
     {
       "quantity": "strike-line width at the measured diffusivity",
-      "modelled": 0.04047202849534506,
+      "modelled": 0.0345477566234184,
       "measured": 0.03,
       "unit": "m",
-      "relative_residual": 0.3490676165115019,
-      "within_published_accuracy": false,
+      "relative_residual": 0.15159188744728003,
+      "within_published_accuracy": true,
       "source": "D. Bold et al., Parametrisation of target heat flux distribution and study of transport parameters for boundary modelling in W7-X, arXiv:2201.06341, figure 12, 2 to 4 cm over the divertor at 4.7 MW"
     },
     {
       "quantity": "target heat flux",
-      "modelled": 5505963.540655455,
+      "modelled": 6317109.908346677,
       "measured": 6000000.0,
       "unit": "W/m^2",
-      "relative_residual": -0.08233940989075757,
+      "relative_residual": 0.052851651391112864,
       "within_published_accuracy": true,
       "source": "O. Grulke et al., Overview of the first Wendelstein 7-X long pulse campaign with fully water-cooled plasma facing components, Nucl. Fusion 64, 112002 (2024), the maximum load density demonstrated on the divertor modules",
       "interval": {
         "samples": 64,
-        "median": 5634133.276103539,
-        "median_error": 84047.78735640393,
-        "percentile_5": 5083425.185256636,
-        "percentile_95": 6856448.9392901715,
-        "fraction_inside_band": 0.890625
+        "median": 6785623.298596451,
+        "median_error": 98837.18182548971,
+        "percentile_5": 5767551.568425356,
+        "percentile_95": 7637160.7760577975,
+        "fraction_inside_band": 0.5625
       }
     },
     {

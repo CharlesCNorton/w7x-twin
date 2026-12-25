@@ -23,57 +23,57 @@
   "cases": [
     {
       "inputs": "prescribed",
-      "stored_energy_j": 1183789.7790102523,
-      "confinement_time_s": 0.23675795580205047,
-      "over_iss04": 1.3999949815476618,
-      "central_electron_temperature_ev": 3531.477503726004,
+      "stored_energy_j": 1183803.119443891,
+      "confinement_time_s": 0.23676062388877822,
+      "over_iss04": 1.4000107584537282,
+      "central_electron_temperature_ev": 3543.310130536146,
       "radiated_fraction": 0.0,
-      "neoclassical_fraction_on_axis": 0.7785700033195135
+      "neoclassical_fraction_on_axis": 0.7577540750963453
     },
     {
       "inputs": "computed deposition",
-      "stored_energy_j": 1183794.197114048,
-      "confinement_time_s": 0.23675883942280962,
-      "over_iss04": 1.4000002065658632,
-      "central_electron_temperature_ev": 4178.2101469790605,
+      "stored_energy_j": 1183795.9873102503,
+      "confinement_time_s": 0.23675919746205007,
+      "over_iss04": 1.4000023237202293,
+      "central_electron_temperature_ev": 4192.523823185296,
       "radiated_fraction": 0.0,
-      "neoclassical_fraction_on_axis": 0.8156814224378413
+      "neoclassical_fraction_on_axis": 0.7906588795952959
     },
     {
       "inputs": "carbon from the target",
-      "stored_energy_j": 1183792.8285852098,
-      "confinement_time_s": 0.23675856571704196,
-      "over_iss04": 1.399998588091418,
-      "central_electron_temperature_ev": 3534.912149729165,
-      "radiated_fraction": 0.07072974794507304,
-      "neoclassical_fraction_on_axis": 0.7890043900676021
+      "stored_energy_j": 1183790.544453611,
+      "confinement_time_s": 0.23675810889072219,
+      "over_iss04": 1.399995886790197,
+      "central_electron_temperature_ev": 3546.9849599132026,
+      "radiated_fraction": 0.07074442720223918,
+      "neoclassical_fraction_on_axis": 0.7689949295201828
     },
     {
       "inputs": "second ion species",
-      "stored_energy_j": 1183789.7790102523,
-      "confinement_time_s": 0.23675795580205047,
-      "over_iss04": 1.3999949815476618,
-      "central_electron_temperature_ev": 3531.477503726004,
+      "stored_energy_j": 1183803.119443891,
+      "confinement_time_s": 0.23676062388877822,
+      "over_iss04": 1.4000107584537282,
+      "central_electron_temperature_ev": 3543.310130536146,
       "radiated_fraction": 0.0,
-      "neoclassical_fraction_on_axis": 0.7785700033195135
+      "neoclassical_fraction_on_axis": 0.7577540750963453
     },
     {
       "inputs": "computed turbulence",
-      "stored_energy_j": 1079121.28690964,
-      "confinement_time_s": 0.215824257381928,
-      "over_iss04": 1.2762100272717987,
-      "central_electron_temperature_ev": 3160.7824017176104,
+      "stored_energy_j": 1081482.602305743,
+      "confinement_time_s": 0.21629652046114858,
+      "over_iss04": 1.2790026089978879,
+      "central_electron_temperature_ev": 3176.512761929174,
       "radiated_fraction": 0.0,
       "neoclassical_fraction_on_axis": 1.0
     },
     {
       "inputs": "all four",
-      "stored_energy_j": 1068036.8206403921,
-      "confinement_time_s": 0.21360736412807843,
-      "over_iss04": 1.263101114333679,
-      "central_electron_temperature_ev": 3633.7398052587364,
-      "radiated_fraction": 0.07204825850829723,
-      "neoclassical_fraction_on_axis": 0.9992633695607134
+      "stored_energy_j": 1071701.4661759832,
+      "confinement_time_s": 0.21434029323519663,
+      "over_iss04": 1.2674350640348395,
+      "central_electron_temperature_ev": 3647.7883608787033,
+      "radiated_fraction": 0.07193782843280933,
+      "neoclassical_fraction_on_axis": 0.999231389787238
     }
   ]
 }

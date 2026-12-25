@@ -437,3 +437,40 @@ def midplane_island_span(
     if not spans:
         return float("nan"), 0
     return float(max(spans)), len(spans)
+
+
+def fanned_strikes(
+    vacuum: VacuumField,
+    wout,
+    lines: int,
+    vessel,
+    elements,
+    *,
+    layer: tuple[float, float] = (0.985, 1.40),
+    launch_planes: int = 5,
+    turns: int = 200,
+) -> tuple[Strikes, float]:
+    """Strikes of one fan per launch plane across one field period, each anchored to its
+    own axis and boundary cut and remapped onto the first plane's separatrix radius."""
+    from w7x_twin.hardware import walls
+
+    period = 2.0 * np.pi / walls.NUM_FIELD_PERIODS_DEFAULT
+    separatrix = None
+    per_plane = []
+    for index in range(launch_planes):
+        phi = index * period / launch_planes
+        starts, _, axis_z, outboard = fan_starts(
+            vacuum, wout, layer, lines, plane_phi=phi
+        )
+        if separatrix is None:
+            separatrix = outboard
+        section, _ = trace(
+            vacuum, starts, np.full(starts.shape, axis_z), turns=turns,
+            plane_phi=phi, vessel=vessel, components=elements,
+        )
+        per_plane.append(
+            dataclasses.replace(
+                section.strikes, start_r=separatrix + (starts - outboard)
+            )
+        )
+    return Strikes.concatenate(per_plane), float(separatrix)

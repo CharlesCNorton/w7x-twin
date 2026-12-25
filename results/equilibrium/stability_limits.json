@@ -21,6 +21,33 @@
       ],
       "ballooning_unstable_fraction": 0.0,
       "max_alpha": 0.32698634240286295,
+      "ballooning_3d_fieldline": {
+        "unstable_fraction": 0.0,
+        "peak_growth_alfven": 0.0
+      },
+      "global_3d_fourier_mhd_n1": {
+        "n_family": 1,
+        "coupled_harmonics": 9,
+        "radial_elements": 17,
+        "omega_sq_alfven": 0.010912102239468084,
+        "dominant_m": 1,
+        "dominant_n": 1,
+        "peak_s": 0.7176470588235294,
+        "poloidal_sideband_fraction": 0.00023129256844109684,
+        "toroidal_nfp_coupling_fraction": 8.697542757619193e-05,
+        "unstable": false
+      },
+      "self_consistent_5_5_island": {
+        "m": 5,
+        "n": 5,
+        "s_resonance": 1.25,
+        "shear_ds": 0.15124768631623325,
+        "vacuum_width_m": 0.09707939170384404,
+        "superposition_width_m": 0.06000028363145114,
+        "self_consistent_width_m": 0.060010765188778195,
+        "pfirsch_schlueter_amplification": 0.6181617347979526,
+        "healing_regime": "healed"
+      },
       "resonances": [],
       "global_modes": [
         {
@@ -77,6 +104,33 @@
       ],
       "ballooning_unstable_fraction": 0.3137254901960784,
       "max_alpha": 0.693872308614017,
+      "ballooning_3d_fieldline": {
+        "unstable_fraction": 0.0,
+        "peak_growth_alfven": 0.0
+      },
+      "global_3d_fourier_mhd_n1": {
+        "n_family": 1,
+        "coupled_harmonics": 9,
+        "radial_elements": 17,
+        "omega_sq_alfven": 0.010791840685950196,
+        "dominant_m": 1,
+        "dominant_n": 1,
+        "peak_s": 0.7176470588235294,
+        "poloidal_sideband_fraction": 0.00047179792291864703,
+        "toroidal_nfp_coupling_fraction": 9.124069173999158e-05,
+        "unstable": false
+      },
+      "self_consistent_5_5_island": {
+        "m": 5,
+        "n": 5,
+        "s_resonance": 1.25,
+        "shear_ds": 0.15335513746105695,
+        "vacuum_width_m": 0.09654480324712605,
+        "superposition_width_m": 0.06329319772526303,
+        "self_consistent_width_m": 0.0633165049764916,
+        "pfirsch_schlueter_amplification": 0.6558250972289015,
+        "healing_regime": "healed"
+      },
       "resonances": [],
       "global_modes": [
         {
@@ -133,6 +187,33 @@
       ],
       "ballooning_unstable_fraction": 0.7058823529411765,
       "max_alpha": 1.366866388756786,
+      "ballooning_3d_fieldline": {
+        "unstable_fraction": 0.0,
+        "peak_growth_alfven": 0.0
+      },
+      "global_3d_fourier_mhd_n1": {
+        "n_family": 1,
+        "coupled_harmonics": 9,
+        "radial_elements": 17,
+        "omega_sq_alfven": 0.01030214355629422,
+        "dominant_m": 1,
+        "dominant_n": 1,
+        "peak_s": 0.6611764705882353,
+        "poloidal_sideband_fraction": 0.0013212246063633239,
+        "toroidal_nfp_coupling_fraction": 0.00010518693795719456,
+        "unstable": false
+      },
+      "self_consistent_5_5_island": {
+        "m": 5,
+        "n": 5,
+        "s_resonance": 1.25,
+        "shear_ds": 0.16256301244099575,
+        "vacuum_width_m": 0.0939951667993099,
+        "superposition_width_m": 0.068991857279848,
+        "self_consistent_width_m": 0.06903891965648377,
+        "pfirsch_schlueter_amplification": 0.7344943576076578,
+        "healing_regime": "healed"
+      },
       "resonances": [],
       "global_modes": [
         {
@@ -189,6 +270,33 @@
       ],
       "ballooning_unstable_fraction": 0.8431372549019608,
       "max_alpha": 2.1594032548095514,
+      "ballooning_3d_fieldline": {
+        "unstable_fraction": 0.0,
+        "peak_growth_alfven": 0.0
+      },
+      "global_3d_fourier_mhd_n1": {
+        "n_family": 1,
+        "coupled_harmonics": 9,
+        "radial_elements": 17,
+        "omega_sq_alfven": 0.009549091010768904,
+        "dominant_m": 1,
+        "dominant_n": 1,
+        "peak_s": 0.6047058823529412,
+        "poloidal_sideband_fraction": 0.0034926919385743376,
+        "toroidal_nfp_coupling_fraction": 0.00012846130895156286,
+        "unstable": false
+      },
+      "self_consistent_5_5_island": {
+        "m": 5,
+        "n": 5,
+        "s_resonance": 1.25,
+        "shear_ds": 0.17937057962325242,
+        "vacuum_width_m": 0.08970407841627998,
+        "superposition_width_m": 0.07496149653312618,
+        "self_consistent_width_m": 0.07503294960437162,
+        "pfirsch_schlueter_amplification": 0.8364497013856422,
+        "healing_regime": "healed"
+      },
       "resonances": [],
       "global_modes": [
         {

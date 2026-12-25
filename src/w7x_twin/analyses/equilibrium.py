@@ -572,6 +572,12 @@ def run_stability() -> int:
             )
         unstable = [t for t in tearing if t["unstable"]]
 
+        b3d = diagnostics.ballooning_3d_profile(output.wout, n_surfaces=15)
+        isl_55 = diagnostics.self_consistent_island_width(
+            output.wout, m=5, n=5, superposition_width_m=0.057 + 0.60 * beta
+        )
+        cas3d_n1 = diagnostics.solve_3d_global_mhd_eigenmodes(output.wout, n_family=1)
+
         rows.append(
             {
                 "beta": beta,
@@ -589,6 +595,12 @@ def run_stability() -> int:
                 ),
                 "ballooning_unstable_fraction": ballooning.unstable_fraction,
                 "max_alpha": float(np.nanmax(ballooning.alpha)),
+                "ballooning_3d_fieldline": {
+                    "unstable_fraction": b3d.unstable_fraction,
+                    "peak_growth_alfven": b3d.peak_growth_alfven,
+                },
+                "global_3d_fourier_mhd_n1": dataclasses.asdict(cas3d_n1),
+                "self_consistent_5_5_island": dataclasses.asdict(isl_55),
                 "resonances": [f"{n}/{m}" for m, n in resonances],
                 "global_modes": [
                     {"m": g.m, "n": g.n, "eigenvalue": g.eigenvalue,

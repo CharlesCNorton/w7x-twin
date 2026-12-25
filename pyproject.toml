@@ -45,6 +45,7 @@ Repository = "https://github.com/CharlesCNorton/w7x-twin"
 
 [tool.setuptools.package-data]
 "w7x_twin.records" = ["*.json"]
+"w7x_twin.mhd" = ["*.c"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

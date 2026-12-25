@@ -137,6 +137,94 @@ REFERENCE = Resolution(mpol=8, ntor=8, ns=(25, 51, 99), ftol=(1e-8, 1e-10, 1e-12
 HIGH = Resolution(mpol=12, ntor=12, ns=(25, 51, 99), ftol=(1e-8, 1e-10, 1e-12))
 
 
+def cuda_capabilities() -> dict[str, bool]:
+    """Probe active VMEC++ CUDA build capabilities (#561 device MHD, #1119/#1120
+    ``run_batch`` + CUDA Graphs/warp-packed kernels, #1121 GPU ``NESTOR``) without
+    requiring ``vmecpp`` at module import time."""
+    import os
+
+    try:
+        import vmecpp
+    except ImportError:
+        return {
+            "vmecpp_installed": False,
+            "cuda_mhd": False,
+            "cuda_batch": False,
+            "cuda_nestor_enabled": False,
+        }
+    has_cuda_fn = getattr(vmecpp, "has_cuda", None)
+    cuda_on = bool(has_cuda_fn()) if callable(has_cuda_fn) else False
+    has_batch = cuda_on and callable(getattr(vmecpp, "run_batch", None))
+    nestor_on = cuda_on and os.environ.get("VMECPP_DISABLE_CUDA_NESTOR", "0") != "1"
+    return {
+        "vmecpp_installed": True,
+        "cuda_mhd": cuda_on,
+        "cuda_batch": has_batch,
+        "cuda_nestor_enabled": nestor_on,
+    }
+
+
+def seed_input_from_wout(vmec_input, wout):
+    """Warm-seed ``vmec_input`` LCFS boundary (``rbc``, ``zbs``) and magnetic axis
+    (``raxis_c``, ``zaxis_s``) from a converged ``wout`` so ``vmecpp.run_batch`` starts
+    from a nearby free-boundary equilibrium without modifying ``run_batched_gpu``."""
+    seeded = copy.deepcopy(vmec_input)
+    mpol = int(seeded.mpol)
+    ntor = int(seeded.ntor)
+    nfp = max(int(getattr(wout, "nfp", getattr(seeded, "nfp", 5))), 1)
+
+    rbc = np.zeros((mpol, 2 * ntor + 1), dtype=float)
+    zbs = np.zeros((mpol, 2 * ntor + 1), dtype=float)
+    xm = np.asarray(wout.xm, dtype=int)
+    xn = np.asarray(wout.xn, dtype=int)
+    rmnc_edge = np.asarray(wout.rmnc, dtype=float)[:, -1]
+    zmns_edge = np.asarray(wout.zmns, dtype=float)[:, -1]
+    for idx in range(len(xm)):
+        m = int(xm[idx])
+        if xn[idx] % nfp != 0:
+            continue
+        n = int(xn[idx] // nfp)
+        if 0 <= m < mpol and -ntor <= n <= ntor:
+            rbc[m, ntor + n] = float(rmnc_edge[idx])
+            zbs[m, ntor + n] = float(zmns_edge[idx])
+    seeded.rbc = rbc
+    seeded.zbs = zbs
+
+    if hasattr(wout, "raxis_cc") and getattr(wout, "raxis_cc") is not None:
+        rax = np.asarray(wout.raxis_cc, dtype=float)
+    else:
+        rax_out = np.zeros(ntor + 1, dtype=float)
+        rmnc_ax = np.asarray(wout.rmnc, dtype=float)[:, 0]
+        for idx in range(len(xm)):
+            if int(xm[idx]) == 0 and xn[idx] % nfp == 0:
+                n = abs(int(xn[idx] // nfp))
+                if n <= ntor:
+                    rax_out[n] = float(rmnc_ax[idx])
+        rax = rax_out
+
+    if hasattr(wout, "zaxis_cs") and getattr(wout, "zaxis_cs") is not None:
+        zax = np.asarray(wout.zaxis_cs, dtype=float)
+    else:
+        zax_out = np.zeros(ntor + 1, dtype=float)
+        zmns_ax = np.asarray(wout.zmns, dtype=float)[:, 0]
+        for idx in range(len(xm)):
+            if int(xm[idx]) == 0 and xn[idx] % nfp == 0:
+                n = abs(int(xn[idx] // nfp))
+                if n <= ntor:
+                    zax_out[n] = -float(np.sign(xn[idx])) * float(zmns_ax[idx])
+        zax = zax_out
+
+    rax_final = np.zeros(ntor + 1, dtype=float)
+    zax_final = np.zeros(ntor + 1, dtype=float)
+    keep_r = min(ntor + 1, len(rax))
+    keep_z = min(ntor + 1, len(zax))
+    rax_final[:keep_r] = rax[:keep_r]
+    zax_final[:keep_z] = zax[:keep_z]
+    seeded.raxis_c = rax_final
+    seeded.zaxis_s = zax_final
+    return seeded
+
+
 class Twin:
     """The W7-X forward model."""
 
@@ -149,10 +237,16 @@ class Twin:
         verbose: bool = True,
         epoch: str = machine.DEFAULT_EPOCH,
     ) -> None:
+        import os
         import vmecpp
 
         self.data_dir = Path(data_dir)
-        self.cache_dir = Path(cache_dir)
+        resolved_cache = (
+            os.environ.get("W7X_TWIN_CACHE_DIR", cache_dir)
+            if str(cache_dir) == "cache"
+            else cache_dir
+        )
+        self.cache_dir = Path(resolved_cache)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.verbose = verbose
 
@@ -241,7 +335,11 @@ class Twin:
 
     # -- input assembly ----------------------------------------------------
     def build_input(
-        self, state: MachineState, resolution: Resolution
+        self,
+        state: MachineState,
+        resolution: Resolution,
+        *,
+        cuda_tuning: bool | None = None,
     ) -> vmecpp.VmecInput:
         import vmecpp
 
@@ -291,10 +389,30 @@ class Twin:
             len(resolution.ns), resolution.niter, dtype=np.int32
         )
         vmec_input.nzeta = max(36, 2 * resolution.ntor + 4)
+        use_cuda_grid = (
+            cuda_capabilities()["cuda_mhd"] if cuda_tuning is None else bool(cuda_tuning)
+        )
+        # PR #1120 packs multiple toroidal planes per 32-lane warp whenever
+        # nThetaReduced = 2*(ntheta//2)//2 + 1 divides 32 (ntheta = 30 -> nThetaReduced = 16).
+        if use_cuda_grid and (2 * resolution.mpol + 6) <= 30:
+            vmec_input.ntheta = 30
 
         # The template boundary is stored at its own resolution; pad or truncate.
         vmec_input = _resize_boundary(vmec_input, resolution.mpol, resolution.ntor)
         return vmec_input
+
+    def ensure_mgrid_file(self) -> Path:
+        """Materialize ``self.response`` as a cached VMEC++ NetCDF ``mgrid`` file so
+        ``vmecpp.run_batch`` (#1119/#1120) and GPU ``NestorCudaState`` (#1121) consume
+        the cached Biot-Savart response directly without modifying ``run_batched_gpu``."""
+        mgrid_path = self.cache_dir / f"mgrid_{self._field_digest}.nc"
+        if not mgrid_path.is_file():
+            field.write_mgrid_netcdf(
+                self.response,
+                mgrid_path,
+                circuit_keys=self.coils.circuit_keys,
+            )
+        return mgrid_path
 
     # -- solve -------------------------------------------------------------
     def solve(
@@ -388,6 +506,123 @@ class Twin:
                         if attempt < 2:
                             time.sleep(0.05)
         return output
+
+    def solve_batch(
+        self,
+        states: list[MachineState] | tuple[MachineState, ...],
+        resolution: Resolution = SCAN,
+        restart_from: vmecpp.VmecOutput | list[vmecpp.VmecOutput | None] | None = None,
+        cache: bool = True,
+    ) -> list[vmecpp.VmecOutput]:
+        """Solve a batch of ``MachineState`` equilibria of shared ``(mpol, ntor, ns)``
+        shape. Dispatches all uncached slots in a single device-resident
+        ``vmecpp.run_batch(..., distinct=True)`` pass when VMEC++ is built with CUDA
+        batching (#561/#1119/#1120 + #1121 GPU NESTOR), warm-seeding LCFS and axis modes
+        from ``restart_from`` and linking the cached NetCDF ``mgrid`` file; falls back
+        transparently to ``self.solve`` on CPU builds."""
+        import shutil
+        import vmecpp
+
+        state_list = list(states)
+        if not state_list:
+            return []
+        restarts: list[object | None]
+        if isinstance(restart_from, (list, tuple)):
+            if len(restart_from) != len(state_list):
+                raise ValueError("restart_from sequence length must match states")
+            restarts = list(restart_from)
+        else:
+            restarts = [restart_from] * len(state_list)
+
+        results: list[object | None] = [None] * len(state_list)
+        missing_indices: list[int] = []
+        missing_keys: list[str] = []
+
+        for idx, st in enumerate(state_list):
+            key = f"eq_{self._field_digest}_{st.digest()}_{resolution.digest()}"
+            if cache and key in self._memory_cache:
+                results[idx] = self._memory_cache[key]
+                continue
+            path = self.cache_dir / f"{key}.pkl"
+            if cache and path.exists():
+                try:
+                    cached = pickle.loads(path.read_bytes())
+                    if len(self._memory_cache) >= 24:
+                        self._memory_cache.pop(next(iter(self._memory_cache)))
+                    self._memory_cache[key] = cached
+                    results[idx] = cached
+                    continue
+                except (OSError, EOFError, pickle.UnpicklingError):
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+            missing_indices.append(idx)
+            missing_keys.append(key)
+
+        if not missing_indices:
+            return results  # type: ignore[return-value]
+
+        caps = cuda_capabilities()
+        if caps["cuda_batch"] and len(missing_indices) >= 2:
+            # RunBatchedGpu shares slot 0's external coil field across a free-boundary
+            # batch, so partition missing slots by identical circuit-current vector.
+            groups: dict[tuple[float, ...], list[tuple[int, str]]] = {}
+            for slot, idx in enumerate(missing_indices):
+                ckey = tuple(np.round(np.asarray(state_list[idx].currents, dtype=float), 6).tolist())
+                groups.setdefault(ckey, []).append((idx, missing_keys[slot]))
+
+            remaining_single: list[int] = []
+            mgrid_path: str | None = None
+            for grp in groups.values():
+                if len(grp) < 2:
+                    remaining_single.append(grp[0][0])
+                    continue
+                if mgrid_path is None:
+                    mgrid_path = str(self.ensure_mgrid_file())
+                g_indices = [g[0] for g in grp]
+                g_keys = [g[1] for g in grp]
+                all_have_restart = all(restarts[i] is not None for i in g_indices)
+                batch_res = resolution.final_stage() if all_have_restart else resolution
+                batch_inputs = []
+                for i in g_indices:
+                    inp = self.build_input(state_list[i], batch_res, cuda_tuning=True)
+                    inp.mgrid_file = mgrid_path
+                    rst = restarts[i]
+                    if rst is not None:
+                        wout_rst = rst.wout if hasattr(rst, "wout") else rst
+                        inp = seed_input_from_wout(inp, wout_rst)
+                    batch_inputs.append(inp)
+                try:
+                    batch_outputs = vmecpp.run_batch(
+                        batch_inputs, distinct=True, verbose=False
+                    )
+                    for out_eq, idx, key in zip(batch_outputs, g_indices, g_keys, strict=True):
+                        results[idx] = out_eq
+                        if cache:
+                            if len(self._memory_cache) >= 24:
+                                self._memory_cache.pop(next(iter(self._memory_cache)))
+                            self._memory_cache[key] = out_eq
+                            try:
+                                free_b = shutil.disk_usage(self.cache_dir).free
+                            except OSError:
+                                free_b = 0
+                            if free_b > 1_200_000_000:
+                                (self.cache_dir / f"{key}.pkl").write_bytes(
+                                    pickle.dumps(out_eq, protocol=pickle.HIGHEST_PROTOCOL)
+                                )
+                except RuntimeError:
+                    remaining_single.extend(g_indices)
+            missing_indices = remaining_single
+
+        for idx in missing_indices:
+            results[idx] = self.solve(
+                state_list[idx],
+                resolution=resolution,
+                restart_from=restarts[idx],  # type: ignore[arg-type]
+                cache=cache,
+            )
+        return results  # type: ignore[return-value]
 
 
     def solve_profiles(

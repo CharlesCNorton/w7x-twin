@@ -44,10 +44,225 @@
   "coilsdb_endpoint": "http://esb.ipp-hgw.mpg.de:8280/services/CoilsDBRest",
   "intrinsic_b11": 5.1713043779809474e-05,
   "intrinsic_b22": 5.183297929484931e-05,
+  "intrinsic_b33": 0.0001283039897470737,
+  "intrinsic_b44": 1.2971032413709437e-05,
   "compensated_b11": 1.3757959128666785e-05,
   "compensated_b22": 3.240152856665179e-05,
   "b11_suppression_ratio": 3.7587728889278016,
   "b22_suppression_ratio": 1.5997078405799874,
   "published_b11": 5e-05,
-  "within_published_accuracy": true
+  "within_published_accuracy": true,
+  "fem_3d_casing_deflection": [
+    {
+      "circuit": "npc1",
+      "standard_peak_mm": 0.45311184975165586,
+      "standard_out_of_plane_mm": 0.18400386254931891,
+      "standard_strain_energy_j": 592.792312674458,
+      "high_iota_peak_mm": 0.41064470180388063,
+      "high_iota_out_of_plane_mm": 0.23455753988029968,
+      "contact_slipped_pads_115pct": 3,
+      "contact_locked_pads_unload": 3,
+      "contact_remanent_hysteresis_um": 36.82209565478822,
+      "contact_frictional_dissipation_j": 11.478128387844315
+    },
+    {
+      "circuit": "npc2",
+      "standard_peak_mm": 0.44588581084964746,
+      "standard_out_of_plane_mm": 0.10388848204683356,
+      "standard_strain_energy_j": 563.6272515329666,
+      "high_iota_peak_mm": 0.27154955380838136,
+      "high_iota_out_of_plane_mm": 0.1679527569156953,
+      "contact_slipped_pads_115pct": 5,
+      "contact_locked_pads_unload": 5,
+      "contact_remanent_hysteresis_um": 38.63441644835496,
+      "contact_frictional_dissipation_j": 22.590093213944275
+    },
+    {
+      "circuit": "npc3",
+      "standard_peak_mm": 0.5043106234786491,
+      "standard_out_of_plane_mm": 0.21989791908079848,
+      "standard_strain_energy_j": 623.5619417684799,
+      "high_iota_peak_mm": 0.4193385936460231,
+      "high_iota_out_of_plane_mm": 0.08029297385040661,
+      "contact_slipped_pads_115pct": 5,
+      "contact_locked_pads_unload": 5,
+      "contact_remanent_hysteresis_um": 45.753114843572384,
+      "contact_frictional_dissipation_j": 24.929349895697296
+    },
+    {
+      "circuit": "npc4",
+      "standard_peak_mm": 0.9759943287702311,
+      "standard_out_of_plane_mm": 0.23699436452656542,
+      "standard_strain_energy_j": 1191.4575090529295,
+      "high_iota_peak_mm": 0.7123112343850162,
+      "high_iota_out_of_plane_mm": 0.099952028007908,
+      "contact_slipped_pads_115pct": 3,
+      "contact_locked_pads_unload": 3,
+      "contact_remanent_hysteresis_um": 107.72748344940491,
+      "contact_frictional_dissipation_j": 53.310965287719135
+    },
+    {
+      "circuit": "npc5",
+      "standard_peak_mm": 0.9358140519958846,
+      "standard_out_of_plane_mm": 0.40637802199284406,
+      "standard_strain_energy_j": 1236.2492462453638,
+      "high_iota_peak_mm": 0.5290484415865164,
+      "high_iota_out_of_plane_mm": 0.17234664920447068,
+      "contact_slipped_pads_115pct": 5,
+      "contact_locked_pads_unload": 5,
+      "contact_remanent_hysteresis_um": 114.05268475825861,
+      "contact_frictional_dissipation_j": 68.8545374095814
+    },
+    {
+      "circuit": "pca",
+      "standard_peak_mm": 0.0,
+      "standard_out_of_plane_mm": 0.0,
+      "standard_strain_energy_j": 0.0,
+      "high_iota_peak_mm": 0.16778042816814717,
+      "high_iota_out_of_plane_mm": 0.15479548448279784,
+      "contact_slipped_pads_115pct": 0,
+      "contact_locked_pads_unload": 0,
+      "contact_remanent_hysteresis_um": 0.0,
+      "contact_frictional_dissipation_j": 0.0
+    },
+    {
+      "circuit": "pcb",
+      "standard_peak_mm": 0.0,
+      "standard_out_of_plane_mm": 0.0,
+      "standard_strain_energy_j": 0.0,
+      "high_iota_peak_mm": 0.2490800284150193,
+      "high_iota_out_of_plane_mm": 0.22776283118740442,
+      "contact_slipped_pads_115pct": 0,
+      "contact_locked_pads_unload": 0,
+      "contact_remanent_hysteresis_um": 0.0,
+      "contact_frictional_dissipation_j": 0.0
+    }
+  ],
+  "solid_3d_hex8_casing_and_flange_stress": [
+    {
+      "circuit": "npc1",
+      "coil": 0,
+      "hex8_elements": 192,
+      "solid_nodes": 384,
+      "peak_displacement_m": 0.00041640459372838866,
+      "casing_von_mises_peak_mpa": 32.378074979390284,
+      "flange_von_mises_peak_mpa": 30.786749726111864,
+      "cryogenic_yield_limit_mpa": 750.0,
+      "yield_safety_factor": 23.163823064756006
+    },
+    {
+      "circuit": "npc2",
+      "coil": 10,
+      "hex8_elements": 192,
+      "solid_nodes": 384,
+      "peak_displacement_m": 0.0003984744520584107,
+      "casing_von_mises_peak_mpa": 32.64920765728056,
+      "flange_von_mises_peak_mpa": 33.093264290487475,
+      "cryogenic_yield_limit_mpa": 750.0,
+      "yield_safety_factor": 22.663222141418803
+    },
+    {
+      "circuit": "npc3",
+      "coil": 20,
+      "hex8_elements": 192,
+      "solid_nodes": 384,
+      "peak_displacement_m": 0.0007598317675122272,
+      "casing_von_mises_peak_mpa": 43.60280685699869,
+      "flange_von_mises_peak_mpa": 41.67630043365774,
+      "cryogenic_yield_limit_mpa": 750.0,
+      "yield_safety_factor": 17.200727523338728
+    },
+    {
+      "circuit": "npc4",
+      "coil": 30,
+      "hex8_elements": 192,
+      "solid_nodes": 384,
+      "peak_displacement_m": 0.0014552473509419185,
+      "casing_von_mises_peak_mpa": 57.027170245995684,
+      "flange_von_mises_peak_mpa": 54.2894378484694,
+      "cryogenic_yield_limit_mpa": 750.0,
+      "yield_safety_factor": 13.151625738481444
+    },
+    {
+      "circuit": "npc5",
+      "coil": 40,
+      "hex8_elements": 192,
+      "solid_nodes": 384,
+      "peak_displacement_m": 0.000961110554760387,
+      "casing_von_mises_peak_mpa": 52.2853954870799,
+      "flange_von_mises_peak_mpa": 54.322291017870505,
+      "cryogenic_yield_limit_mpa": 750.0,
+      "yield_safety_factor": 13.806486912587525
+    },
+    {
+      "circuit": "pca",
+      "coil": 50,
+      "hex8_elements": 192,
+      "solid_nodes": 384,
+      "peak_displacement_m": 9.628526568846555e-05,
+      "casing_von_mises_peak_mpa": 3.3752281419455046,
+      "flange_von_mises_peak_mpa": 3.0208359275845753,
+      "cryogenic_yield_limit_mpa": 750.0,
+      "yield_safety_factor": 222.20720154569904
+    },
+    {
+      "circuit": "pcb",
+      "coil": 60,
+      "hex8_elements": 192,
+      "solid_nodes": 384,
+      "peak_displacement_m": 0.0001903022482763754,
+      "casing_von_mises_peak_mpa": 5.892508688467671,
+      "flange_von_mises_peak_mpa": 5.885653646226618,
+      "cryogenic_yield_limit_mpa": 750.0,
+      "yield_safety_factor": 127.2802535646384
+    }
+  ],
+  "divertor_hhf_thermohydraulics": {
+    "op2_long_pulse_4p1_mw_m2": {
+      "inlet_pressure_mpa": 2.5,
+      "inlet_temperature_c": 35.0,
+      "coolant_velocity_m_s": 10.0,
+      "total_mass_flow_kg_s": 122.70644100345811,
+      "pressure_drop_mpa": 0.28391203323793945,
+      "outlet_temperature_peak_module_c": 40.00191127199454,
+      "calorimetry_delta_t_mean_c": 4.674683431770594,
+      "calorimetry_power_mw": 2.4,
+      "cfc_surface_peak_c": 264.93121531458826,
+      "cucrzr_interface_peak_c": 168.46062707929414,
+      "wall_superheat_c": 0.0,
+      "boiling_regime": "single_phase_forced_convection",
+      "critical_heat_flux_mw_m2": 42.55769387633776,
+      "chf_safety_margin": 10.379925335692137,
+      "interlock_tripped": false
+    },
+    "design_rating_10_mw_m2": {
+      "inlet_pressure_mpa": 2.5,
+      "inlet_temperature_c": 35.0,
+      "coolant_velocity_m_s": 10.0,
+      "total_mass_flow_kg_s": 122.70644100345811,
+      "pressure_drop_mpa": 0.28391203323793945,
+      "outlet_temperature_peak_module_c": 46.46271333165414,
+      "calorimetry_delta_t_mean_c": 10.712816197807612,
+      "calorimetry_power_mw": 5.5,
+      "cfc_surface_peak_c": 594.9931419396219,
+      "cucrzr_interface_peak_c": 359.6990242925631,
+      "wall_superheat_c": 63.61059023892264,
+      "boiling_regime": "subcooled_nucleate_boiling",
+      "critical_heat_flux_mw_m2": 41.79988597068546,
+      "chf_safety_margin": 4.1799885970685455,
+      "interlock_tripped": false
+    }
+  },
+  "metrology_posterior_higher_harmonics": {
+    "b33_p05_p50_p95": [
+      0.00010072237026045449,
+      0.00013326947318489593,
+      0.0001641054733516087
+    ],
+    "b44_p05_p50_p95": [
+      9.703892902389578e-06,
+      1.3749399392202153e-05,
+      1.7891011315856714e-05
+    ]
+  }
 }

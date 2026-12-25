@@ -357,13 +357,27 @@ def solve_self_consistent(
         if residual / scale < tolerance:
             break
 
-        # Finite-difference Jacobian of <J.B> with respect to the knot values.
+        # Finite-difference Jacobian of <J.B> with respect to the knot values
+        # (dispatched as one device-resident vmecpp.run_batch call under CUDA builds).
         step = max(1.0e3, 0.05 * scale * 1.0e-3)
-        jacobian = np.empty((len(s), num_knots))
+        pert_states = []
         for k in range(num_knots):
             perturbed = knots.copy()
             perturbed[k] += step
-            _, achieved_k = vmec_jdotb(solve(perturbed, restart=output, cache=False))
+            pert_states.append(
+                twin.state(configuration, scenario=_scenario_for(profiles, knots_s, perturbed))
+            )
+        batch_solve = getattr(twin, "solve_batch", None)
+        if callable(batch_solve):
+            pert_outputs = batch_solve(pert_states, resolution, restart_from=output, cache=False)
+        else:
+            pert_outputs = [
+                solve( knots + np.eye(num_knots)[k] * step, restart=output, cache=False)
+                for k in range(num_knots)
+            ]
+        jacobian = np.empty((len(s), num_knots))
+        for k, out_k in enumerate(pert_outputs):
+            _, achieved_k = vmec_jdotb(out_k)
             jacobian[:, k] = (achieved_k - achieved) / step
 
         update, *_ = np.linalg.lstsq(jacobian, -difference, rcond=None)

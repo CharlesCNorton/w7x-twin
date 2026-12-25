@@ -1,29 +1,41 @@
 # w7x-twin
 
-A free-boundary equilibrium and field-line model of the Wendelstein 7-X stellarator.
-Coil currents and a plasma scenario are supplied; a converged three-dimensional ideal
-MHD equilibrium and the derived machine quantities are returned, each carrying the
-version of the geometry it was computed under and the published measurement it is
-checked against.
+A first-principles physics workbench, real-time operational digital twin, and interactive
+three-dimensional WebGL facility and in-vessel environment of the Wendelstein 7-X
+stellarator. Starting from the twenty-two-circuit magnet geometry, CAD-cut plasma-facing
+components and calibrated metrology, `w7x-twin` couples free-boundary 3D ideal and
+stepped-pressure MHD equilibria, native 12-surface and 4D drift-kinetic neoclassical
+transport, `stella`-calibrated two-temperature gyrokinetic turbulence, 3D multi-tube and
+stochastic-finger `H₂/H₂⁺` MAR divertor exhaust, eleven 3D forward synthetic diagnostics,
+parametric and 26-DOF Gaussian-Process Bayesian tomography, a sub-millimetre 22-circuit 3D
+equilibrium surrogate, a C99-accelerated `1.46 kHz` 37-state radial transport-PDE Kalman
+observer with two-rate CUDA VMEC++ supervisory anchoring, plant-interlocked Model
+Predictive Strike-Line Control, CAD-constrained photogrammetry, and a playable first-person
+walkthrough of the IPP Greifswald Experimental Torus Hall and twisted vacuum vessel.
 
-Equilibria are computed with [VMEC++](https://github.com/proximafusion/vmecpp) in
-free-boundary mode. The vacuum field is obtained by Biot-Savart integration over the
-IPP filament model of the W7-X magnet system and held as a per-circuit response table,
-so a change of coil current costs one weighted sum over circuits, with no mgrid file
-regenerated. A converged equilibrium at scan resolution (`mpol` 7, `ntor` 6,
-`ns` 25 → 51, `ftol` 10⁻¹¹) takes approximately 3 s on twelve cores.
+All commands, synthetic diagnostics, real-time observers, binary CODAC loopback rings, the
+self-contained 3D viewer (`artifact/w7x_twin3d.html`), and the 141-test suite run
+completely offline by default from packaged machine files; live IPP `CoilsDBRest` and
+`ArchiveDB` HTTP streams are strictly opt-in via environment variables.
 
-[`docs/physics.md`](docs/physics.md) carries one topic account per subsystem; the
-records under `results/` carry the current numbers.
+- **[`USAGE.md`](USAGE.md)**: complete 48-command CLI reference, Windows/macOS/Linux
+  installation matrix, playable first-person (`FPS`) controls and physics launchers,
+  photogrammetry workflow, and Python API recipes.
+- **[`docs/physics.md`](docs/physics.md)**: topic-by-topic equations, numerical
+  discretisations, and benchmark tables against published W7-X measurements.
+- **[`results/DIGEST.md`](results/DIGEST.md)**: SHA-256-stamped scalar and array digest of
+  every record under `results/`.
 
 ![The coil set cut open, with traced magnetic field lines winding through the plasma volume](docs/w7x_twin_hero.jpg)
 
 *The seventy superconducting coils, cut open to show the traced magnetic field winding
 through the plasma volume.*
 
-## Magnet system
+## Magnet system and physical asset
 
-Twenty-two independently powered circuits.
+Twenty-two independently powered circuits, plasma-facing target and baffle contours,
+cryogenic `316LN` coil-casing structural mechanics, and actively water-cooled `CuCrZr`/`CFC`
+high-heat-flux (`HHF`) divertor thermo-hydraulics.
 
 | Circuits | Coils | Turns | Geometry |
 |---|---|---|---|
@@ -34,7 +46,7 @@ Twenty-two independently powered circuits.
 | `cc1u`–`cc5l` | 10 in-vessel control coils, one circuit each | 8 | reconstructed from published dimensions |
 
 The control coils are one circuit each: the machine drives them as toroidal harmonics,
-and an n = 2 pattern needs ten independent currents.
+and an `n = 2` pattern needs ten independent currents.
 
 Plasma-facing components are carried alongside the vessel contour: the horizontal and
 vertical divertor targets, the baffles and the scraper element, each as toroidal cuts of a
@@ -42,18 +54,27 @@ poloidal contour over part of a field period, completed by the five-fold rotatio
 stellarator symmetry that maps the upper units onto the lower ones.
 
 The superconducting filaments are winding-pack centres, and `hardware/coils.py` expands
-each into one filament per conductor turn. The non-planar pack is 108 turns as twelve
-layers of nine: 155.6 mm across the turns at a 17.5 mm pitch, and 215.9 mm across the
-layers, the distance between the engineering model's brick face planes, an 18.2 mm layer
-pitch. The planar packs measure 105.0 mm across the turns and 108.9 mm across the layers,
-and every pitch comes from that model.
+each into one filament per conductor turn (`6120` turns total). The non-planar pack is 108
+turns as twelve layers of nine: 155.6 mm across the turns at a 17.5 mm pitch, and 215.9 mm
+across the layers, the distance between the engineering model's brick face planes, an
+18.2 mm layer pitch. The planar packs measure 105.0 mm across the turns and 108.9 mm across
+the layers, and every pitch comes from that model. Under electromagnetic `I dl × B` loads
+(`10.3 MN` net on a non-planar coil at `1.40 MA-turns`), `hardware/coils.py` solves 3D
+12-DOF Timoshenko curved space-frame deflections (`0.98 mm` standard), incremental Coulomb
+stick-slip inter-coil pad contact hysteresis (`114.1 µm` peak remanence), and 8-node
+isoparametric `Hex8` B-bar continuum solid `316LN` casing and bolted central-ring flange
+von Mises stresses at `4.2 K` (`57.0 MPa` body peak, `54.3 MPa` flange peak, `13.15×` yield
+safety factor), while `hardware/walls.py` solves 10-unit HHF `CuCrZr`/`CFC` swirl-tube
+subcooled nucleate boiling, cooling-water calorimetry, and Tong-75 CHF burnout margins
+(`10.38×` at `4.1 MW/m²`, `4.18×` at the `10 MW/m²` design rating).
 
 Trim and control coil windings are reconstructions from published dimensions. The
 mounting radius is 7.570 m, the outer vessel's outboard surface through the mounting
 band, consistent with the 7.000 to 7.690 m the measured 1/1 correction pins; a Sobol
 scan puts nearly the whole error-field bound on this one parameter at a correlation of
-−0.96. `hardware/coils.py` also reads the measured filaments from IPP's coil database
-where that service resolves, which is inside the institute.
+−0.96. `hardware/coils.py` also reads live polylines from IPP's `CoilsDBRest` when
+`W7X_TWIN_COILSDB_URL` is set, or consumes local CoilsDB JSON dumps and the calibrated
+70-coil post-shim laser-tracker metrology set (`data/coils.w7x_asbuilt`) offline.
 
 Two single-filament sets of the superconducting coils are in circulation, `coils.w7x` and
 `coils.w7x_v001`. They carry the same non-planar coils and differ in the planar ones; the
@@ -61,9 +82,9 @@ second is the CAD set, published by simsopt's configuration zoo as an order-48 F
 The provenance record compares the file this package runs on against that fit and finds
 the same filaments on all seven coils, so this is the CAD set.
 
-### CAD checks
+### CAD checks and photogrammetry
 
-`python -m w7x_twin cad` writes `results/hardware/cad_geometry.json` from the IPP CAD
+`w7x-twin cad` writes `results/hardware/cad_geometry.json` from the IPP CAD
 models [15]: the pack sections above, the mounting radius, the filaments 9.6 mm median
 from the coil solids' mid-surfaces, `vessel.part` 13.3 mm median from the vessel model,
 the divertor target contours on the released surfaces to 0.0 mm median and the baffles
@@ -74,6 +95,10 @@ STEP solids remain under IPP distribution terms and are not redistributed in the
 repository: `prepare` applies the packaged CAD-cut contour set (`records/pfc_recut.json`)
 and `cad` carries forward the measured B-rep sections when `data/cad/*.stp` is absent,
 re-measuring every solid whenever an IPP STEP release is placed under `data/cad/`.
+`hardware/cad.py` also provides CAD-constrained multi-view photogrammetry: normalized DLT
+plus `SE(3)` Gauss-Newton `PnP` pose registration onto 3D STEP fiducials, multi-view
+epipolar triangulation for out-of-CAD port and hall landmarks, and `(n · v)²`
+specular-filtered projective RGB radiance and Shape-from-Shading micro-relief baking.
 
 ### Geometry version
 
@@ -112,6 +137,7 @@ field grid, so its cache keys on that subset and is the same in all three epochs
 | Divertor and baffle contours | cut from the released solids [15] by the `cut-contours` command; the scraper element, absent from the release, from `ORNL-Fusion/util-library` |
 | CAD models and winding-pack model | Max-Planck-Institut für Plasmaphysik [15] |
 | Thomson and charge-exchange profiles | digitised from the vector paths of the published figures, `records/thomson_profiles.json` |
+| Multi-campaign OP1.2 / OP2 discharge archive | compiled from peer-reviewed W7-X publications [10, 12–14], `records/archived_waveforms.json` |
 | `high_mirror_ref167` | IPP reference run `input.w7x_ref_167_12_12` |
 | `op12a_*_mimic`, `op2_22ka`, `narrow_mirror` | OP1.2a and OP2 modelling tapers, `ORNL-Fusion/util-library` |
 | `standard` | equal current in all five modular coil types, planar coils unpowered |
@@ -121,59 +147,59 @@ edge transform on the 5/6, 5/5 and 5/4 chain is solved by bracketed secant itera
 step a converged free-boundary equilibrium. They sit in a separate registry from the sourced
 currents. Every configuration carries its source in `src/w7x_twin/hardware/machine.py`.
 
-## Capabilities
+## Subsystems and capabilities
 
-Equilibrium and its derived quantities: rotational transform profile with the low-order
-rationals it crosses, mirror term, magnetic well, plasma volume, aspect ratio, β, stored
-energy, Shafranov shift, Mercier criterion with ballooning and tearing beside it, global
-interchange modes, and flux-surface cross sections at any toroidal angle. Inverse solves
-on the actuator space give the coil current for a specified field on axis and the planar
-current for a specified edge transform.
-
-Vacuum field-line tracing by fourth-order Runge-Kutta in either toroidal sense, with the
-magnetic axis located as the fixed point of the return map, the transform measured from
-the winding angle about the co-traced axis, Poincaré sections, and termination on the
-vessel and components. A connection length is the two senses summed, the distance between
-the surfaces a line ends on. Island chains and the stochastic edge are resolved here,
-outside the nested-surface equilibrium model; the plasma's own contribution to that field
-comes from volume Biot-Savart integration with its refinement extrapolated on the axis,
-and from the virtual-casing boundary sheet outside the plasma, where the volume integrand
-is singular.
-
-Transport: a steady-state power balance anchored to the ISS04 scaling, a split holding the
-drift-kinetic diffusivity at its computed value, a two-temperature shell-by-shell balance
-with both channels computed, the turbulent one from a linear growth-rate grid over surfaces
-and both gradients closed by the box-ladder-converged nonlinear saturation response and the
-radial Hahm-Burrell flow-shear quench, and a discharge marched as one transient solution
-with the scrape-off layer closing the edge at every step. Neoclassical effective ripple and
-monoenergetic D₁₁, D₃₁ and D₃₃ tables are solved natively across twelve surfaces, fourteen
-collisionalities, seven radial electric fields and all five configurations of the library
-by Boozer coordinate transformation, Nemov bounce integration and a Legendre-Fourier
-downward block-Riccati solver (`neoclassical`), reproducing MONKES to sub-percent accuracy.
-Electron-cyclotron rays are marched by the magnetized cold-plasma group-velocity
-Hamiltonian with weakly-relativistic Bornatici X2 and O2 single-pass optical depth, and
-neutral-beam fast ions carry Boozer-Kuo-Petravic pitch-angle scattering and slowing-down
-drag over the Spitzer slowing-down history. The bootstrap current comes from the Redl
-formula and from the D₃₁ coefficient, iterated to self-consistency with the equilibrium,
-and diffused through the coupled toroidal-loop L/R inductance and neoclassical trapped-particle
-resistivity. Beyond the five-plane two-point and Lengyel exhaust chain, `sol3d` solves a
-three-dimensional multi-tube scrape-off-layer balance carrying cross-tube neutral Knudsen
-and charge-exchange transport, parallel thermal-force versus sonic-friction carbon
-transport, and non-coronal radiative detachment.
-
-Operational digital twin: `coilsdb` substitutes live `CoilsDBRest` polylines
-(`W7X_TWIN_COILSDB_URL`), an offline JSON dump or the 70-coil laser-tracker metrology set
-into a twenty-two-circuit full-torus MAKEGRID file; `diagnostics` evaluates eight installed
-three-dimensional forward synthetic diagnostics (diamagnetic loop, Rogowski coil, saddle
-loops, Module-2 double-pass dispersion interferometer, Module-5 42-channel Thomson chord,
-Module-3 XICS Ar-XVII sightline, 4π bolometer array, and divertor infrared thermography with
-HHF/TDU tile thermal response) against live `ArchiveDB` streams (`W7X_TWIN_ARCHIVEDB_URL`) or
-the packaged multi-campaign archive; `reconstruct` solves 89-channel Bayesian MAP
-Gauss-Newton profile and equilibrium tomography against the Minerva and Koeberl MaxEnt
-benchmarks; `campaign` calibrates on OP1.2a/b discharges, freezes all closure parameters, and
-predicts withheld OP2.1/OP2.2 HHF discharges; and `assimilate` runs a continuous-discrete
-Joseph-form Extended Kalman Filter observer coupled to a closed-loop counter-ECCD and
-planar-coil divertor strike-line controller at over 2 kHz throughput.
+- **3D MHD equilibria, total-field islands, and global stability**: free-boundary equilibria
+  via [VMEC++](https://github.com/proximafusion/vmecpp) (`~3 s` at `mpol` 7, `ntor` 6,
+  `ns` 25 → 51, `ftol` 10⁻¹¹ on per-circuit Biot-Savart response tables, plus CUDA
+  `run_batch` support) and multi-region relaxed stepped-pressure equilibria via `SPEC` [7];
+  ideal Mercier, Glasser-Greene-Johnson resistive interchange, 3D COBRAVMEC field-line
+  ballooning, 3D `(m, n + k N_fp)`-coupled Fourier-Galerkin finite-element global ideal-MHD
+  eigenmodes, shaped tearing `Δ'`, and modified-Rutherford `5/5` island healing
+  (`mhd/diagnostics.py`); fourth-order Runge-Kutta field-line tracing, return-map axis
+  location, Poincaré sections and wall connection lengths (`magnetics/fieldlines.py`); and
+  converged volume Biot-Savart + virtual-casing finite-β plasma-current fields
+  (`magnetics/plasma_response.py`).
+- **Neoclassical drift-kinetics, gyrokinetic turbulence, heating, and bootstrap current**:
+  native covariant Boozer coordinate transform, Nemov bounce-averaged effective ripple,
+  downward block-Riccati Legendre-Fourier `D₁₁, D₃₁, D₃₃` solver across 12 surfaces × 14
+  collisionalities × 7 `E_r` values and five configurations (reproducing MONKES [6] to
+  `< 0.5 %`), Turkin radial `E_r` viscous diffusion, Landreman compressible-`E × B`
+  monotone `D₁₁`, finite-β maximum-`J` `∇B` superbanana ion detrapping, speed-coupled
+  Rosenbluth-Fokker-Planck + `Φ₁` impurity flux, and a simultaneous 4D `(θ_B, ζ_B, ξ, v)`
+  `SFINCS`-style drift-kinetic matrix solver (`plasma/neoclassical.py`); anchor-free
+  two-temperature shell-by-shell transport closed by the 720-run `stella` [8] growth-rate
+  grid, 4-rung box-ladder nonlinear saturation, multi-configuration 5-`α₀` Boozer
+  saturation scaling, nonlocal inner-core maximum-`J` turbulence spreading, and radial
+  Waltz `E × B` shear quench (`plasma/transport.py`); Appleton-Hartree Hamiltonian X2/O2
+  cyclotron ray tracing with Bornatici optical depth, Fisch-Boozer/Ohkawa ECCD, and
+  collisional Boozer-Kuo-Petravic NBI fast-ion guiding-centre losses; and self-consistent
+  Redl [4] and `D₃₁` bootstrap current with coupled toroidal-loop `L/R` diffusion
+  (`plasma/current.py`).
+- **3D island-divertor scrape-off layer and `H₂/H₂⁺` MAR neutrals**: five-plane traced
+  target incidence (`2.60°` median), deskewed target heat-flux profiles, non-coronal Mavrin
+  `radas` [9] Lengyel detachment, a 3D multi-tube radial-poloidal-parallel SOL solver with
+  Neuhauser thermal-force carbon transport, and a traced stochastic-finger `5/5`
+  island-mesh SOL carrying `E × B` field-reversal target asymmetry and two-species molecular
+  `H₂` dissociation / `H₂(v), H₂⁺` Molecular Activated Recombination (`MAR`) Monte Carlo
+  kinetic neutrals (`plasma/edge.py`).
+- **Operational digital twin, tomography, and C99 real-time control**: as-built 22-circuit
+  metrology substitution (`coilsdb`); eleven 3D forward synthetic diagnostics — diamagnetic
+  loop, Rogowski coil, Pfirsch-Schlüter saddle loops, Module-2 double-pass `CO₂`
+  interferometer, Module-5 42-channel Thomson chord, Module-3 18-chord Johann XICS `Ar XVII`
+  fan, Module-4 32-channel X2 ECE radiometer, Module-3 360-chord Be-filtered SXR array,
+  `4π` bolometer, sub-divertor/midplane ASDEX manometers, and IR thermography with HHF
+  cooling-water calorimetry (`mhd/synthetic_diagnostics.py`, `diagnostics`); 5-DOF
+  parametric and 26-DOF non-parametric Gaussian-Process 89-channel Bayesian MAP
+  tomography (`reconstruct`); OP1.2 calibration and frozen-parameter blind OP2 HHF
+  prediction (`campaign`); and a 32-snapshot 22-circuit 3D POD + Matérn-5/2
+  `EquilibriumROM` (`0.860 mm` LOO LCFS RMSE, `0.126 ms/solve`), IEEE-754 CRC-32 UDP and
+  seqlock `mmap` shared-memory CODAC bus (`records/archive.py`), `3.34 kHz` 4-state EKF,
+  ISO C99-accelerated `1.46 kHz` 37-state 131-channel `RadialPDEKalmanTwin` with live ROM
+  flux-surface geometry updates and two-rate `1.24 ms` `AsyncRealtimeTwinSupervisor`
+  free-boundary CUDA VMEC++ anchoring (`mhd/control.py`, `mhd/_fast_control.c`,
+  `934.0 ms` hot-restarted `ns = 51, ntheta = 30` GPU `NESTOR` solve), and
+  observer-PI / receding-horizon plant-interlocked `ConstrainedStrikeMPC` (`assimilate`).
 
 ![Poincaré section of the vacuum field at the bean plane, showing the nested core, the island chain and the stochastic edge, with the VMEC boundary overlaid](docs/w7x_islands_standard.png)
 
@@ -181,229 +207,240 @@ planar-coil divertor strike-line controller at over 2 kHz throughput.
 
 ![Coil set with the computed last closed flux surface, rotational transform profile against the island resonances, flux-surface cross sections at the bean, intermediate and triangular planes, the mirror term along the axis, and the response to pressure](docs/w7x_twin_overview.png)
 
+## Interactive 3D WebGL twin and playable first-person (`FPS`) mode
+
+`artifact/w7x_twin3d.html` packages the 3D machine, the Greifswald Experimental Torus Hall,
+and the 22-circuit Biot-Savart response tables into a self-contained browser page with zero
+server dependencies:
+
+- **Live 22-circuit 3D RK4 magnetics**: drive all seven superconducting circuits, `<β>`
+  plasma-current response, and full-torus `n = 1` trim / `n = 2` control currents in real
+  time; the browser contracts the 3D field grid, locates the return-map magnetic axis,
+  traces Poincaré islands, 48-turn flux surfaces and divertor target strikes, plots `ι(r)`
+  against `5/6`, `5/5` and `5/4`, and optionally synthesises derived two-tone island-lock
+  audio. `artifact/check_page_numerics.py` verifies the JavaScript solver under `node`
+  against Python (`6 of 6 agree`).
+- **Playable First-Person (`FPS`) Walkthrough**: press **`G`** (or click `Enter FPS Walk (G)`)
+  for pointer-lock `WASD` movement, sprinting (`Shift`), jumping (`Space`), crouching (`C`
+  through the triangular-plane vessel bottleneck), **Mag-Lev Zero-G** flight (`V`), and
+  **Noclip** (`N`), with instant teleports to the Mezzanine Catwalk & Module-1 Port Airlock
+  (`1`), inside the Twisted Vacuum Vessel (`2`), and the Torus Hall Floor (`3`).
+- **Interactive physics launchers & photo UV baking**: fire a **`[4]` `140 GHz` X2 Gyrotron
+  Ray** (locating exact `|B| = 2.5007 T` cyclotron absorption), a **`[5]` `1.2 km/s`
+  Cryo-`H₂` Pellet** (stretching into a `B`-aligned `H_α` ablation cloud in the core), or a
+  **`[6]` `28`-turn RK4 Field-Line Tracer Dart** (reporting strike `L_c` or confined `ι`),
+  and drag-and-drop any inspection photograph onto the window for specular-clamped
+  projective UV baking onto the 3D vessel mesh.
+
 ## Installation
 
 ```bash
+# Portable offline core + test suite (Windows, macOS, Linux)
 python -m venv venv
-venv/bin/pip install -e ".[solvers]"
+pip install -e ".[test]"
+
+# Linux / WSL2 with VMEC++ and simsopt free-boundary equilibrium solvers
+venv/bin/pip install -e ".[solvers,cad,test]"
 ./run.sh -m w7x_twin prepare --finite-build --benchmarks
 ```
 
-`pip install -e .` installs the portable core package (`numpy`, `scipy`, `matplotlib`) on
-any platform; the `solvers` extra adds `vmecpp` and `simsopt` where Linux wheels or builds
-are available. `prepare` downloads the machine description, verifies recorded digests,
-applies the cached CAD target-contour recut (`records/pfc_recut.json`), builds the extended
-coils file carrying the trim and control circuits, writes the 6120-filament finite-build
-set under `--finite-build`, and fetches the Koeberl MaxEnt 2023 Zenodo equilibrium
-benchmark under `--benchmarks`.
+`pip install -e .` installs the portable package (`numpy>=2.0`, `scipy>=1.13`,
+`matplotlib>=3.8`) on any OS; the `solvers` extra adds `vmecpp`, `simsopt`, `netCDF4` and
+`h5py` where Linux wheels or builds are available. `prepare` downloads public machine
+contours, verifies SHA-256 digests, applies the packaged CAD target-contour recut
+(`records/pfc_recut.json`), builds the 22-circuit extended coils file, writes the
+6120-filament finite-build set under `--finite-build`, and fetches the Koeberl MaxEnt 2023
+Zenodo equilibrium benchmark under `--benchmarks`.
 
-VMEC++ links MKL for LAPACK. `run.sh` preloads the dispatch libraries, which some MKL
-packagings do not resolve, and sets `OMP_NUM_THREADS` and the package path. A host
-whose MKL resolves them on its own, or which is not glibc Linux, sets
-`W7X_TWIN_MKL_DIR=none`; `W7X_TWIN_PYTHON` names an interpreter other than `venv/bin/python`.
+On Linux, `./run.sh` preloads MKL dispatch libraries when needed and sets `OMP_NUM_THREADS`
+(set `W7X_TWIN_MKL_DIR=none` on non-MKL hosts); `./tools/build_cuda_vmecpp.sh` optionally
+builds a unified `-DVMECPP_USE_CUDA=ON` wheel (`vmecpp.run`, `vmecpp.run_batch`, CUDA
+Graphs, warp-packed `ntheta = 30` kernels, and GPU `NESTOR`), which `Twin.solve`,
+`Twin.solve_batch` (`Twin.ensure_mgrid_file()`), and `control.AsyncRealtimeTwinSupervisor`
+consume automatically. On all platforms the console entry point
+`w7x-twin <command>` and `python -m w7x_twin <command>` invoke the same dispatcher, and
+`W7X_TWIN_CACHE_DIR` redirects cached response tables, equilibria and the JIT-compiled C99
+control kernel (`src/w7x_twin/mhd/_fast_control.c`). Full environment-variable and platform
+details stand in [`USAGE.md`](USAGE.md).
 
-SPEC, stella and the GPU worker's interpreter are hand-built, so the environment names
-them: `W7X_TWIN_SPEC`, `W7X_TWIN_STELLA` and `W7X_TWIN_GPU_PYTHON`, each defaulting to
-where its own build instructions leave it.
+## Quick CLI summary
 
-Everything that does not solve an equilibrium runs without VMEC++ or simsopt
-installed: the field-line tracer, the transport closures, the scrape-off layer, the
-records and the whole test suite. Both are reached inside the functions that need
-them.
-
-The twin reaches the solver through `vmecpp.run`, and a build with `-DVMECPP_USE_CUDA=ON`
-executes the same call device-resident: every equilibrium of the beta scans, the
-self-consistent bootstrap and coupled iterations and the ensemble draws then solves on the
-GPU. `run_batch` solves sets of equilibria in one CUDA context; a discharge reproduced
-from its waveform and a twin running in real time solve such sets.
-
-## Use
+Every command below accepts `w7x-twin <cmd>`, `python -m w7x_twin <cmd>`, or
+`./run.sh -m w7x_twin <cmd>`. See [`USAGE.md`](USAGE.md) for arguments and output paths of
+all forty-eight commands.
 
 ```bash
-./run.sh -m w7x_twin validate             # verification record, non-zero if anything disagrees
-./run.sh -m w7x_twin records              # which records stand on the current geometry and inputs
+# Verification and record provenance
+w7x-twin validate                # 39 published physics & twin benchmarks (non-zero on miss)
+w7x-twin records                 # SHA-256 geometry & input-DAG audit across all 45 records
+
+# Equilibrium, islands, and 3D MHD stability
+w7x-twin equilibrium             # all nine configurations in the library
+w7x-twin beta standard           # pressure ramp with hot restart
+w7x-twin figure standard         # six-panel machine and equilibrium overview figure
+w7x-twin islands standard        # Poincaré sections, island chains and connection lengths
+w7x-twin response                # volume Biot-Savart + virtual-casing finite-beta field
+w7x-twin winding                 # edge transform across admissible winding-pack layouts
+w7x-twin stability               # Mercier, GGJ, 3D ballooning, 3D global MHD & tearing
+w7x-twin ensemble                # 128-draw Sobol uncertainty intervals
+w7x-twin koeberl                 # Koeberl MaxEnt 2023 equilibrium benchmark
+w7x-twin spec                    # multi-region stepped-pressure SPEC scan (needs SPEC)
+w7x-twin stepped                 # stepped-pressure 5/6 island solve (needs SPEC)
+
+# Neoclassical, heating, current, turbulence, and transport
+w7x-twin neoclassical            # native Boozer, Nemov ripple and 12-surface D_ij tables
+w7x-twin transport               # drift-kinetic vs anomalous power-balance split
+w7x-twin efield                  # ambipolar E_r roots with radial viscous diffusion
+w7x-twin bootstrap               # Redl, D_31, L/R diffusion, Fokker-Planck & 4D audit
+w7x-twin coupled 2 5 10          # coupled transport, bootstrap and VMEC++ power scan
+w7x-twin density                 # particle balance, neutral source and pellet peaking
+w7x-twin deposition              # X2/O2 rays, ECCD and collisional fast-ion wall losses
+w7x-twin computed                # power balance closed on computed inputs
+w7x-twin history                 # 20180919.033 waveform energy and current evolution
+w7x-twin transient               # coupled n_e, T PDEs with two-point SOL edge closure
+w7x-twin turbulence              # anchor-free two-temperature gas vs post-pellet balance
+w7x-twin shear-quench            # radial Waltz ExB flow-shear quench
+
+# Divertor exhaust, field errors, discharges, and operational digital twin
+w7x-twin exhaust 5 0.02          # five-plane target heat load and Lengyel detachment
+w7x-twin sol3d                   # 3D multi-tube & island-mesh SOL with H2/MAR neutrals
+w7x-twin incidence 5             # 3D target-element surface incidence angles
+w7x-twin strikes                 # strike attribution across the ten divertor units
+w7x-twin migration               # bootstrap current to divertor strike-line migration
+w7x-twin recycling               # neutral pressure and volumetric power/momentum losses
+w7x-twin connection-length       # 60-turn bean-plane wall connection-length map
+w7x-twin errorfield              # full-torus n = 1 error field and Sobol trim bound
+w7x-twin symmetrise              # 1/1 trim and 2/2 control-coil load symmetrisation
+w7x-twin trim-radius             # trim-coil mounting radius pinned against 1/1 scan
+w7x-twin intrinsic               # intrinsic error field as single-module coil shifts
+w7x-twin discharge               # comparison against 14 published W7-X programmes
+w7x-twin profiles                # solved T_e, T_i profiles vs digitised Thomson/CXRS
+w7x-twin coilsdb                 # 22-circuit metrology, Hex8 solid stress & HHF cooling
+w7x-twin diagnostics             # 11-system 3D forward synthetic diagnostics vs archive
+w7x-twin reconstruct             # 89-ch parametric & 26-DOF Gaussian-Process tomography
+w7x-twin campaign                # OP1.2 calibration and blind withheld OP2 HHF prediction
+w7x-twin assimilate              # 22-circuit ROM, C99 37-state PDE EKF, CODAC bus & MPC
+
+# CAD geometry and the self-contained 3D WebGL / FPS twin
+w7x-twin fetch --benchmarks      # download raw public contours and equilibrium benchmark
+w7x-twin cad                     # B-rep CAD comparison against package contours
+w7x-twin cut-contours            # recut PFC contours from local STEP solids
+w7x-twin export-geometry         # geometry bundle for artifact/w7x_twin3d.html
+w7x-twin export-field            # per-circuit, plasma and auxiliary 3D field bundle
+w7x-twin page-error              # browser grid and RK4 tracer vs Python reference
+python artifact/build_twin3d.py  # assemble artifact/w7x_twin3d.html
+python artifact/check_page_numerics.py
 ```
 
-`validate` checks the computed quantities against their published values. `records`
-checks the records themselves: every one carries the geometry it was produced under
-and, where it read another record, that record's digest, so a component contour recut
-or a grid extended after the fact does not pass silently into the numbers that read
-it. The comparison is part by part: a record built on another coils file differs there
-on purpose, and a difference in any other part means the input moved after the record
-was written. It exits non-zero on any staleness.
-
-Equilibrium and field:
-
-```bash
-./run.sh -m w7x_twin equilibrium          # every configuration in the library
-./run.sh -m w7x_twin beta standard        # pressure ramp with hot restart
-./run.sh -m w7x_twin islands standard     # island divertor
-./run.sh -m w7x_twin response             # the plasma field converged, and the island it leaves
-./run.sh -m w7x_twin winding              # edge transform over every admissible winding-pack layout
-./run.sh -m w7x_twin stability            # Mercier, ballooning, tearing and global modes
-./run.sh -m w7x_twin ensemble             # machine quantities as intervals
-```
-
-Transport and current:
-
-```bash
-./run.sh -m w7x_twin neoclassical         # native Boozer, Nemov ripple and drift-kinetic scan
-./run.sh -m w7x_twin transport            # neoclassical against anomalous
-./run.sh -m w7x_twin efield               # the ambipolar radial electric field
-./run.sh -m w7x_twin bootstrap            # both routes, attributed, diffused against the measured current
-./run.sh -m w7x_twin coupled 2 5 10       # transport, bootstrap and equilibrium together
-./run.sh -m w7x_twin computed             # the power balance on computed inputs
-./run.sh -m w7x_twin density              # density from a particle balance
-./run.sh -m w7x_twin deposition           # X2/O2 dispersion rays and collisional fast-ion losses
-./run.sh -m w7x_twin history              # a discharge through its heating waveform
-./run.sh -m w7x_twin transient            # one transient solution, the layer closing the edge
-```
-
-Turbulence (grid and saturation call stella; `turbulence` and `shear-quench` read the records):
-
-```bash
-./run.sh -m w7x_twin gyrokinetic          # linear growth rates
-./run.sh -m w7x_twin growth-rate-grid     # the grid over surfaces and both gradients
-./run.sh -m w7x_twin saturation           # the saturation response from nonlinear runs
-./run.sh -m w7x_twin turbulence           # the power balance with both channels computed
-./run.sh -m w7x_twin shear-quench         # Waltz flow-shear quench from imposed-shear runs
-```
-
-Exhaust:
-
-```bash
-./run.sh -m w7x_twin exhaust 5 0.02       # heat load on the targets, and detachment
-./run.sh -m w7x_twin sol3d                # 3D multi-tube SOL with neutrals and carbon radiation
-./run.sh -m w7x_twin incidence 5          # incidence within and between target elements
-./run.sh -m w7x_twin recycling            # neutral pressure and the losses it drives
-./run.sh -m w7x_twin strikes              # strikes resolved to the ten divertor units
-./run.sh -m w7x_twin migration            # bootstrap current to strike-line position
-./run.sh -m w7x_twin connection-length    # bean-plane wall connection-length map and figure
-```
-
-Field errors, discharges and operational digital twin:
-
-```bash
-./run.sh -m w7x_twin errorfield           # the measured n = 1 error and its load imbalance
-./run.sh -m w7x_twin symmetrise           # the 1/1 and 2/2 corrections and the load they leave
-./run.sh -m w7x_twin trim-radius          # the mounting radius pinned against the measured correction
-./run.sh -m w7x_twin intrinsic            # the intrinsic field as a coil deviation
-./run.sh -m w7x_twin coilsdb              # CoilsDB / as-built 22-circuit coil substitution
-./run.sh -m w7x_twin discharge            # against identified W7-X programmes
-./run.sh -m w7x_twin profiles             # solved profiles against the digitised measured ones
-./run.sh -m w7x_twin diagnostics          # 3D forward synthetic diagnostics against archive
-./run.sh -m w7x_twin reconstruct          # Bayesian MAP equilibrium reconstruction
-./run.sh -m w7x_twin campaign             # OP1.2 calibration and blind OP2 HHF prediction
-./run.sh -m w7x_twin assimilate           # real-time EKF observer and strike-line controller
-```
-
-Stepped-pressure equilibria, which need SPEC:
-
-```bash
-./run.sh -m w7x_twin spec                 # residual and island under both interface placements
-./run.sh -m w7x_twin stepped              # the solve and the island it carries
-```
-
-Geometry and the rendered page:
-
-```bash
-./run.sh -m w7x_twin cad                  # CAD geometry against the package's
-./run.sh -m w7x_twin cut-contours         # recut the component contours onto the released CAD
-./run.sh -m w7x_twin export-geometry      # geometry bundle for the rendered twin
-./run.sh -m w7x_twin export-field         # per-circuit field response, coarsened to what it must resolve
-./run.sh -m w7x_twin page-error           # the page's grid and tracer against the model
-python tools/tessellate_cad.py            # CAD solids as mesh buffers
-python artifact/build_twin3d.py           # assemble the 3D page
-```
+### Python quickstart
 
 ```python
-from w7x_twin.mhd.equilibrium import Twin, Scenario, SCAN
-from w7x_twin.mhd import diagnostics
+import numpy as np
+from w7x_twin.mhd import control, diagnostics
+from w7x_twin.mhd.equilibrium import SCAN, Scenario, Twin
 
+# 1. Free-boundary 3D equilibrium & global ideal-MHD stability (requires `[solvers]`)
 twin = Twin()
-state = twin.state("standard", scenario=Scenario(peak_pressure_pa=5e4))
-output = twin.solve(state, SCAN)
+output = twin.solve(twin.state("standard", scenario=Scenario(peak_pressure_pa=5.0e4)), SCAN)
 print(diagnostics.analyse(output))
-```
 
-Bootstrap current, driven by the kinetic profiles:
-
-```python
-from w7x_twin.mhd.equilibrium import Twin
-from w7x_twin.plasma import current, kinetics
-
-twin = Twin()
-solution = current.solve_self_consistent(twin, "standard", kinetics.HIGH_PERFORMANCE)
-print(solution.output.wout.ctor, "A")
+# 2. Portable C99-accelerated 37-state radial PDE observer (>1.4 kHz, runs on any OS)
+observer = control.RadialPDEKalmanTwin()
+observer.predict(np.array([5.0, 0.0, 2.2, 0.0, 0.0]), dt_s=0.01)
+print("C99 kernel:", control.compiled_c99_active(), "W [MJ]:", observer.stored_energy_mj())
 ```
 
 ## Module layout
 
 ```
+src/w7x_twin/cli.py         48-command CLI dispatcher (`w7x-twin` / `python -m w7x_twin`)
 src/w7x_twin/hardware/      machine.py circuits, coils files, configurations, epochs, the
                             geometry version and deposited energy; coils.py auxiliary sets,
-                            CoilsDB / as-built substitution and finite build; walls.py
-                            vessel and components; cad.py CAD readers
-src/w7x_twin/magnetics/     field.py response tables, interpolation and harmonic conventions;
-                            fieldlines.py tracing and connection lengths; plasma_response.py
-                            the plasma's own field
-src/w7x_twin/mhd/           equilibrium.py the forward model; diagnostics.py derived quantities
-                            and stability; synthetic_diagnostics.py 3D forward diagnostic
-                            operators; stepped_pressure.py the SPEC interface
-src/w7x_twin/plasma/        kinetics.py profiles and the carbon they carry; transport.py power
-                            and particle balance, X2/O2 ray tracing, collisional fast ions
-                            and the mixing-length channel; neoclassical.py native Boozer,
-                            Nemov ripple and drift-kinetic coefficients; current.py bootstrap,
-                            toroidal-loop L/R diffusion, the coupled solve and waveforms
-src/w7x_twin/plasma/edge.py the scrape-off layer: two-point closure, Lengyel radiation,
-                            incidence, wetted area, recycling and the 3D multi-tube SOL
+                            CoilsDB / as-built substitution, 3D Timoshenko space-frame FEM,
+                            Hex8 B-bar 3D continuum solid casing stress, Coulomb stick-slip
+                            contact hysteresis and finite build; walls.py vessel, plasma-facing
+                            components, HHF CuCrZr/CFC swirl-tube thermo-hydraulics and
+                            Tong-75 CHF; cad.py CAD readers and CAD-constrained PnP /
+                            multi-view photogrammetric baking
+src/w7x_twin/magnetics/     field.py Biot-Savart integration, FilamentField, response tables,
+                            interpolation and harmonic conventions; fieldlines.py RK4 tracing,
+                            multi-plane divertor fans and connection lengths;
+                            plasma_response.py volume Biot-Savart and virtual-casing plasma field
+src/w7x_twin/mhd/           equilibrium.py free-boundary VMEC++ interface; diagnostics.py
+                            derived quantities, Mercier, GGJ, tearing, 3D COBRAVMEC ballooning,
+                            finite-beta island widths and 3D Fourier-coupled global ideal-MHD
+                            eigenmodes; control.py & _fast_control.c 22-circuit sub-mm 3D
+                            POD + Matérn-5/2 ROM, 4-state EKF, C99-accelerated 37-state 1D
+                            radial transport-PDE Kalman observer and plant-interlock
+                            ConstrainedStrikeMPC; synthetic_diagnostics.py 11-system 3D
+                            forward diagnostic operators; stepped_pressure.py the SPEC interface
+src/w7x_twin/plasma/        kinetics.py profiles and Mavrin radas carbon radiation; transport.py
+                            power and particle balance, X2/O2 ray tracing, ECCD, collisional
+                            fast ions, 5-alpha_0 Boozer ITG/TEM, multi-configuration saturation,
+                            inner-core turbulence spreading and Waltz shear quench;
+                            neoclassical.py native Boozer, Nemov ripple, downward block-Riccati
+                            D_ij, Turkin radial E_r diffusion, Landreman compressible D_11,
+                            finite-beta grad-B detrapping, speed-coupled Fokker-Planck, Phi_1
+                            and 4D (theta_B, zeta_B, xi, v) drift-kinetic matrix solver;
+                            current.py bootstrap, toroidal-loop L/R diffusion, coupled solve
+                            and waveforms
+src/w7x_twin/plasma/edge.py two-point closure, Lengyel radiation, 3D target incidence, wetted
+                            area, recycling, 3D multi-tube SOL, traced stochastic-finger 5/5
+                            island-mesh SOL with ExB drift asymmetry, and H_2 / H_2^+ MAR
+                            Monte Carlo kinetic neutrals
 src/w7x_twin/records/       programmes.py identified discharges, published quantities and
-                            digitised profiles; archive.py ArchiveDB client and multi-channel
-                            waveforms; pfc_recut.json CAD-cut target contours; ensemble.py
-                            machine quantities as intervals
-src/w7x_twin/analyses/      one module per subsystem (equilibrium, plasma, turbulence,
-                            exhaust, discharges, twin_ops, data), one entry point per command;
-                            _common.py session-cached inputs, arguments, tables and record
-                            writing; cli.py dispatches
-tools/                      preparation and maintenance: tessellate_cad.py meshes the CAD
-                            release, digitise_profiles.py reads published vector plots,
-                            restamp_equivalent_geometry.py verifies physical input equivalence,
-                            digest_results.py compiles results/DIGEST.md
+                            digitised profiles; archive.py ArchiveDB client, multi-campaign
+                            waveforms, and binary IEEE-754 CRC-32 UDP / seqlock mmap
+                            shared-memory CODAC control bus; pfc_recut.json CAD-cut target
+                            contours; ensemble.py machine quantities as intervals
+src/w7x_twin/analyses/      one module per subsystem (equilibrium, magnetics, plasma,
+                            turbulence, exhaust, discharges, twin_ops, data), one entry point
+                            per command; _common.py session-cached inputs, arguments, tables
+                            and provenance-stamped record writing
+artifact/                   twin3d.template.html WebGL + playable FPS & photogrammetry viewer
+                            source; build_twin3d.py assembler; check_page_numerics.py Node.js
+                            RK4 parity harness; w7x_twin3d.html self-contained 3D twin
+tools/                      tessellate_cad.py meshes STEP releases, digitise_profiles.py reads
+                            published vector plots, restamp_equivalent_geometry.py verifies
+                            physical input equivalence, digest_results.py compiles DIGEST.md,
+                            build_cuda_vmecpp.sh builds a unified CUDA VMEC++ wheel in /tmp
 ```
 
-Two modules run in another interpreter and are driven through files, so that neither
-DESC nor a CUDA-capable torch becomes a dependency of this package:
+Two helper workers run in a dedicated external interpreter when invoked so neither DESC nor
+CUDA `torch` becomes an import dependency of the core package:
 `plasma/_effective_ripple_desc.py` and `magnetics/_biot_savart_gpu.py`.
 
 ## Verification
 
-`python -m w7x_twin validate` checks the machine-readable entries against published
-values and exits non-zero on any disagreement outside its stated band. The discharge
-comparison places 10 of 22 checks inside the accuracy their sources support (with two
-strike-line widths sitting 0.5 and 2.8 mm past the 40 mm band edge and implied carbon
-0.0001 past its 20 % band on the CAD-recut divertor contours);
-`results/discharges/reproduce_discharge.json` carries every check and residual, and the
-topic accounts in [`docs/physics.md`](docs/physics.md) carry the tables.
+`w7x-twin validate` checks thirty-nine machine-readable physics, CAD, neoclassical,
+exhaust, tomography, blind-campaign and real-time control entries against published values
+and exits non-zero on any disagreement outside its stated band. `w7x-twin records` verifies
+that all forty-five records under `results/` stand on the current geometry and input
+digests. The identified-programme comparison (`w7x-twin discharge`) places 13 of 22 checks
+inside the accuracy their sources support on the CAD-recut divertor contours (`34.6` and
+`38.8 mm` strike-line widths inside the `20–40 mm` thermography band and `0.0196` implied
+carbon inside its `±20 %` band); `results/discharges/reproduce_discharge.json` carries
+every check and residual, `w7x-twin diagnostics` and `w7x-twin campaign` evaluate the
+multi-campaign 3D diagnostic archive (`results/twin/synthetic_diagnostics.json`,
+`results/twin/campaign_prediction.json`), and [`docs/physics.md`](docs/physics.md) carries
+the full tables.
 
-## Limitations
+## Operational boundaries
 
-The default single-channel power balance is anchored to the ISS04 confinement scaling times
-a measured per-discharge enhancement; where a discharge publishes none, it runs at 1.4. The
-two-temperature shell-by-shell balance (`turbulence`, `profiles`) removes that anchor and
-returns 0.70 to 0.72 times ISS04 for flat-core gas-fuelled operation across 2 to 10 MW and
-1.04 to 1.40 times ISS04 on peaked post-pellet profiles.
-
-The equilibrium carries no island; the traced field does. An interface on the resonance
-closes its island by construction, so the stepped-pressure scan runs both placements.
-
-IPP's default `CoilsDBRest` and `ArchiveDB` hostnames resolve inside the institute network;
-setting `W7X_TWIN_COILSDB_URL` and `W7X_TWIN_ARCHIVEDB_URL` points the live HTTP wire-protocol
-clients at an SSH tunnel or mirror, and offline runs consume local CoilsDB dumps, the
-calibrated 70-coil as-built filament set (`data/coils.w7x_asbuilt`), and the compiled
-multi-channel OP1.2/OP2 waveform archive (`records/archived_waveforms.json`) through the same
-REST schemas.
-
-External boundary notes stand in [`todo.md`](todo.md).
+- **Confinement closures**: the single-channel baseline (`transport`) is anchored to ISS04
+  times a discharge's published enhancement (`1.4` default); the two-temperature
+  shell-by-shell balance (`turbulence`, `profiles`, `diagnostics`, `campaign`) drops that
+  anchor and computes both channels directly, returning `0.69` to `0.71` times ISS04 in
+  flat-core gas-fuelled operation across `2` to `10 MW` and `1.06` to `1.40` times ISS04 on
+  peaked post-pellet profiles.
+- **Equilibrium topology**: VMEC++ assumes nested flux surfaces; islands and the stochastic
+  edge live in the traced total field (`islands`, `response`, `sol3d`) and in the
+  multi-region stepped-pressure `SPEC` solves (`spec`, `stepped`).
+- **Offline-first institute interfaces**: IPP's internal `CoilsDBRest` and `ArchiveDB`
+  hostnames resolve only inside IPP Greifswald; `w7x-twin` never contacts external hosts
+  unless `W7X_TWIN_COILSDB_URL` or `W7X_TWIN_ARCHIVEDB_URL` is explicitly set, consuming
+  local CoilsDB JSON dumps, `data/coils.w7x_asbuilt`, and `records/archived_waveforms.json`
+  through identical schemas offline. Additional boundary notes stand in [`todo.md`](todo.md).
 
 ## References
 

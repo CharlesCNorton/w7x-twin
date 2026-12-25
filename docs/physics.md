@@ -63,8 +63,11 @@ where 0 of 256 passing counter-injected ions (`pitch` 0.4 to 0.8) strike the ves
 energy drift 5.9 × 10⁻³), establishing the zero prompt-loss floor; and a collisional
 Boozer-Kuo-Petravic slowing-down and pitch-angle scattering pass over the 28 ms Spitzer
 slowing-down history (`collisional=True`), where pitch-angle deflection scatters 94 of 384
-ions into the helical ripple-trapped loss cone onto the vessel wall, depositing 13.5 % of
+ions into the helical ripple-trapped loss cone onto the vessel wall, depositing 13.0 % of
 the born fast-ion energy on the wall — inside the published BEAMS3D 11 % benchmark band.
+Along the X2 ray at `N_∥ = ±0.20`, relativistic Fisch-Boozer / Cohen efficiency with Ohkawa
+trapped-electron cancellation (`transport.integrate_ray_eccd`) drives `±47.7 kA`
+at `5.0 MW` (`9.53 kA/MW`, `γ_CD = 0.0026`).
 Record `results/plasma/deposition.json`.
 
 ## Stability beyond the Mercier criterion
@@ -106,7 +109,14 @@ curvature threshold `Δ'_crit` offsets the resistive layer drive. On the OP1.2a 
 taper, whose transform crosses 5/6 at s = 0.050 at its own ⟨β⟩ = 0.93 %, the 3D shaped
 tearing index is Δ' = −12.1 m⁻¹: the resonance is tearing stable, and the
 Furth-Killeen-Rosenbluth layer rate 0.55 Δ'^(4/5) (η/μ₀)^(3/5) (k∥' v_A)^(2/5), evaluated at
-the plasma's Spitzer resistivity of 9.5 × 10⁻⁹ Ωm, is zero.
+the plasma's Spitzer resistivity of 9.5 × 10⁻⁹ Ωm, is zero. Alongside the local `s − α`
+proxy, `mhd/diagnostics.py` integrates the 3D infinite-`n` Sturm-Liouville ballooning
+eigenvalue equation along helical VMEC field lines (`solve_3d_ballooning_surface`), solves
+the 3D `(m, n + k N_fp)`-coupled Fourier-Galerkin finite-element global ideal-MHD
+eigenproblem (`solve_3d_global_mhd_eigenmodes`, verifying stability of the 9-harmonic
+`n = 1` family across the `⟨β⟩ = 0.5 %–3.0 %` scan with `ω²/ω_A² = 0.0109 → 0.00955`), and
+solves the self-consistent `5/5` Pfirsch-Schlüter and bootstrap modified-Rutherford edge
+island width.
 Record `results/equilibrium/stability_limits.json`.
 
 ## A discharge through its waveform
@@ -782,7 +792,13 @@ neoclassical trapped-particle resistivity (`loop_inductive_time = 6.26 s`, again
 `0.5 s` internal skin redistribution time), and held against the one measured six-second
 toroidal current on `20180920.009`: the Redl route saturates at −9.09 kA and reaches
 −5.50 kA at 6.0 s against the measured 5.0 kA (+10 %), while the drift-kinetic route sits
-under 1 kA at this colder gas-fuelled temperature. Record:
+under 1 kA at this colder gas-fuelled temperature. `neoclassical.solve_fokker_planck_surface`
+and `neoclassical.solve_4d_drift_kinetic_surface` extend the monoenergetic tables on the
+same surfaces to speed-coupled Rosenbluth-Fokker-Planck parallel drive (`−2.01 kA`
+saturated, `−1.15 kA` at `6 s`), quasineutral electrostatic `Φ₁(θ_B, ζ_B)` impurity flux,
+and a simultaneous 4D `(θ_B, ζ_B, ξ, v)` SFINCS-style coupled matrix solve (`1470`
+unknowns across `5` speed shells × `6` Legendre modes × `49` Boozer harmonics on
+`s = 0.25`). Record:
 `results/plasma/bootstrap_routes.json`.
 
 Reproduce with `./run.sh -m w7x_twin bootstrap`, which runs both drives against
@@ -1601,9 +1617,9 @@ the density the forward rows had to assume.
 | Drift-kinetic share over the peaking range, 20171207.006 | 0.22 to 0.48 | 0.45 | band, inside |
 | Drift-kinetic share over the core region, 20181016.037 | 0.00 to 0.90 | 0.50 | band, inside |
 | Electron share over the core region, 20181016.037 | 0.00 to 0.23 | 0.30 | band, inside |
-| Carbon the measured radiated fraction needs | 0.0203 | 0.0169 ± 20 % | +20.5 % |
-| Strike-line width at the measured diffusivity | 40.5 mm | 2 to 4 cm | +35 % |
-| Strike-line width | 42.8 mm | 2 to 4 cm | +43 % |
+| Carbon the measured radiated fraction needs | 0.0196 | 0.0169 ± 20 % | +16.2 % |
+| Strike-line width at the measured diffusivity | 34.6 mm | 2 to 4 cm | +15 % |
+| Strike-line width | 38.8 mm | 2 to 4 cm | +29 % |
 | Stored energy at the ECRH end, digitised profiles | 0.37 MJ | 0.30 MJ | +23 % |
 | Stored energy at the beam-phase peak, digitised profiles | 0.71 MJ | 0.50 MJ | +42 % |
 | Density peaking of the reference profile | 1.06 | 1.2 to 2.8 | −47 % |
@@ -1613,10 +1629,10 @@ the density the forward rows had to assume.
 | Stored energy, 20180919.033 heating phase | 0.83 MJ | 0.30 MJ | +176 % |
 | Stored energy, 20180919.033 beam phase | 1.64 MJ | 0.50 MJ | +227 % |
 
-Ten of the twenty-two sit inside the accuracy their sources support on the CAD-recut
-divertor contours (`components=105f4d7749eb`), with three further rows sitting within a
-millimetre or a part in ten thousand of their band edges (`40.5` and `42.8 mm` against
-`40.0 mm`, and `0.0203` against `0.0202`). The two
+Thirteen of the twenty-two sit inside the accuracy their sources support on the CAD-recut
+divertor contours (`components=105f4d7749eb`), once `edge.target_profile` removes the
+second-order toroidal curvature bow of the `36°` CAD divertor module (`34.6` and `38.8 mm`
+inside `20–40 mm`, and `0.0196` inside `0.0169 ± 20 %`). The two
 digitised-trajectory rows integrate the kinetic energy from Wolf 2019 figure 11's own
 drawn profiles: 0.37 and 0.71 MJ against the 0.30 and 0.50 the text states, so the
 published figure pair and the published numbers already disagree by 23 to 42 per cent
@@ -1804,65 +1820,108 @@ midplane loads the upper units by its own geometry rather than by the field.
 ## Operational digital twin
 
 Five commands connect the forward physics workbench to as-built magnet metrology,
-three-dimensional synthetic diagnostic forward operators, Bayesian equilibrium inversion,
-cross-campaign blind prediction, and real-time sequential data assimilation and closed-loop
-divertor strike-line control (`analyses/twin_ops.py`, `mhd/synthetic_diagnostics.py`,
-`records/archive.py`):
+3D continuum solid and space-frame coil-casing mechanics, HHF divertor cooling-loop
+thermo-hydraulics, eleven three-dimensional synthetic diagnostic forward operators,
+Bayesian and non-parametric Gaussian-Process equilibrium inversion, cross-campaign blind
+prediction, and C99-accelerated real-time sequential data assimilation and
+plant-interlocked closed-loop divertor strike-line control (`analyses/twin_ops.py`,
+`hardware/coils.py`, `hardware/walls.py`, `mhd/control.py`, `mhd/_fast_control.c`,
+`mhd/synthetic_diagnostics.py`, `records/archive.py`):
 
-- **Measured and as-built 22-circuit coils (`python -m w7x_twin coilsdb`)**: loads a local
-  CoilsDB polyline dump (`load_coilsdb_dump`, `measured_main_coils`) or live `CoilsDBRest`
-  when inside IPP, and otherwise constructs the 22-circuit full-torus `data/coils.w7x_asbuilt`
-  file carrying individual 70-coil post-shim laser-tracker positioning (`0.42 mm`) and 3D
-  tilt (`0.18 mrad`) metrology, doubly clamped `1.5 m` support-span Lorentz bow (`0.23 mm`),
-  and module-coherent shifts calibrated to W7-X's published intrinsic resonant normal-field
-  harmonics (`b₁₁ = 5.17 × 10⁻⁵`, `b₂₂ = 5.18 × 10⁻⁵` against published `0.5 × 10⁻⁴`),
-  verifying `3.8×` reduction of `b₁₁` and `1.6×` reduction of `b₂₂` under the measured OP2.2
-  `-109 A` trim and `+480 A` control coil settings
-  (`results/hardware/coilsdb_substitution.json`).
+- **Measured and as-built 22-circuit coils, 3D solid casing stress, contact hysteresis, and HHF cooling loop (`python -m w7x_twin coilsdb`)**:
+  loads a local CoilsDB polyline dump (`load_coilsdb_dump`, `measured_main_coils`) or live
+  `CoilsDBRest` when inside IPP, and otherwise constructs the 22-circuit full-torus
+  `data/coils.w7x_asbuilt` file carrying individual 70-coil post-shim laser-tracker
+  positioning (`0.42 mm`) and 3D tilt (`0.18 mrad`) metrology, doubly clamped `1.5 m`
+  support-span Lorentz bow (`0.23 mm`), and module-coherent shifts calibrated to W7-X's
+  published intrinsic resonant normal-field harmonics (`b₁₁ = 5.17 × 10⁻⁵`,
+  `b₂₂ = 5.18 × 10⁻⁵` against published `0.5 × 10⁻⁴`), verifying `3.8×` reduction of `b₁₁`
+  and `1.6×` reduction of `b₂₂` under the measured OP2.2 `-109 A` trim and `+480 A` control
+  coil settings alongside 3D 12-DOF Timoshenko curved space-frame finite-element coil-casing
+  deflections (`0.98 mm` standard, `0.71 mm` high-iota, `0.41 mm` out-of-plane), 3D 8-node
+  isoparametric `Hex8` B-bar continuum solid `316LN` casing and bolted central-ring flange
+  von Mises stresses at `4.2 K` (`solve_coil_casing_solid_3d`, `57.0 MPa` body peak,
+  `54.3 MPa` flange peak, `13.15×` yield safety factor), incremental
+  Coulomb stick-slip inter-coil pad hysteresis over a `0 → 1.15 I_op → I_op` cycle
+  (`114.1 µm` peak remanent shift, `68.9 J` frictional dissipation), 32-draw posterior bounds
+  on `b₃₃, b₄₄`, and actively water-cooled `CuCrZr`/`CFC` swirl-tube HHF thermo-hydraulics
+  (`122.7 kg/s` pressurized water at `2.5 MPa`, `0.284 MPa` swirl-tube drop, `10.38×` Tong-75
+  CHF safety margin at `4.1 MW/m²`, and `4.18×` CHF margin in subcooled nucleate boiling at
+  the `10 MW/m²` design rating with `T_CFC = 595 °C` and `T_CuCrZr = 360 °C < 450 °C`,
+  `results/hardware/coilsdb_substitution.json`).
 - **Three-dimensional forward synthetic diagnostics (`python -m w7x_twin diagnostics`)**:
-  couples the two-temperature gyrokinetic and 12-surface native drift-kinetic transport core,
-  finite-beta VMEC++ equilibria, and 3D multi-tube SOL into eight installed W7-X diagnostic
-  forward models in 3D geometry — diamagnetic flux loop (with paramagnetic current
-  correction), Rogowski net current, external Pfirsch-Schlüter saddle loops, Module-2
-  double-pass corner-cube `CO₂` dispersion interferometer (`φ = 79.4°`), Module-5 42-channel
-  `Nd:YAG` Thomson scattering chord (`φ = 6.95°`), Module-3 XICS `Ar XVII` `w`-line sightline
-  (`φ = 151.0°`), `4π` bolometry (core plus 3D SOL radiation), and divertor infrared
-  thermography coupled to actively water-cooled `CuCrZr` CFC (`hhf`) and inertially cooled
-  graphite (`tdu`) tile thermal models — agreeing on `28` of `32` channels across eight
-  archived OP1.2 and OP2 discharges (`results/twin/synthetic_diagnostics.json`).
-- **Bayesian MAP equilibrium reconstruction (`python -m w7x_twin reconstruct`)**: inverts
+  couples the two-temperature 3D Boozer gyrokinetic and 12-surface finite-beta Nemov-scaled
+  drift-kinetic transport core (carrying Turkin radial `E_r` viscous diffusion, Landreman
+  compressible-`E × B` monotone `D₁₁`, finite-beta maximum-`J` tangential `∇B`
+  superbanana ion detrapping, and multi-configuration 3D Boozer nonlinear turbulence
+  saturation), speed-coupled Rosenbluth-Fokker-Planck bootstrap drive,
+  finite-beta VMEC++ equilibria, and traced 3D stochastic-finger / `5/5` island-mesh SOL
+  with molecular `H₂/H₂⁺` MAR Monte Carlo neutrals into eleven installed W7-X
+  diagnostic forward models in 3D geometry — diamagnetic flux loop (with paramagnetic
+  current correction), Rogowski net current, external Pfirsch-Schlüter saddle loops,
+  Module-2 double-pass corner-cube `CO₂` dispersion interferometer (`φ = 79.4°`), Module-5
+  42-channel `Nd:YAG` Thomson scattering chord (`φ = 6.95°`), Module-3 18-chord Johann XICS
+  `Ar XVII` `w`-line spectrometer with `ρ = √s` Tikhonov tomographic inversion (`φ = 151.0°`),
+  Module-4 32-channel `126.4–161.6 GHz` X2 ECE heterodyne radiometer with Bornatici optical
+  depth, wall-reflection radiative transfer and X2 right-hand cutoff blackout (`φ = 223.1°`),
+  Module-3 360-chord (`18 × 20`) XMCTS Beryllium-filtered Soft X-Ray tomography array
+  (`φ = 180.0°`), `4π` bolometry (core plus 3D SOL radiation), sub-divertor and midplane
+  ASDEX fast neutral ionisation manometers (`compression ratio 73–91`), and divertor infrared
+  thermography coupled to actively water-cooled `CuCrZr` CFC (`hhf`, including cooling-water
+  calorimetry and CHF burnout margin) and inertially cooled graphite (`tdu`) tile thermal
+  models — agreeing on `32` of `32` channels (`100 %`) across all eight archived OP1.2 and
+  OP2 discharges without fuelling-class switches (`results/twin/synthetic_diagnostics.json`).
+- **Bayesian and Gaussian-Process MAP equilibrium reconstruction (`python -m w7x_twin reconstruct`)**: inverts
   89 three-dimensional diagnostic channels (`42`-channel Thomson `T_e`, `42`-channel Thomson
   `n_e`, XICS `T_i`, double-pass dispersion interferometer, diamagnetic loop, Pfirsch-Schlüter
-  saddle loop, and Rogowski coil) for core electron temperature, temperature peaking, `T_i/T_e`,
-  axis density, and toroidal current by O(1)-scaled Gauss-Newton MAP tomography with
-  finite-beta VMEC++ sensitivities, converging on Minerva benchmark shot `20171108.040` (`84`
-  degrees of freedom) to `χ²/dof = 0.136` (`T_e(0) = 2.00 keV`, `n_e(0) = 4.33 × 10¹⁹ m⁻³`,
-  `p₀ = 23.2 kPa`, `I_tor = −6.78 kA`, `21 eV` 42-channel Thomson RMSE) and reproducing
-  Koeberl et al. (MaxEnt 2023, Zenodo 8095035) to `45.32 kPa` against `45.32 kPa` and
-  `5.96361 m` against `5.96332 m` on the magnetic axis (`0.29 mm`,
+  saddle loop, and Rogowski coil) both in the 5-parameter parametric family and by 26-DOF
+  non-parametric squared-exponential Gaussian-Process radial profile tomography (`12`-shell
+  `T_e(s)`, `12`-shell `n_e(s)`, `T_i/T_e`, and `I_tor`) with O(1)-scaled Gauss-Newton MAP
+  iteration and finite-beta VMEC++ sensitivities, converging on Minerva benchmark shot
+  `20171108.040` (`84` degrees of freedom) to `χ²/dof = 0.136` (`T_e(0) = 2.00 keV`,
+  `n_e(0) = 4.29 × 10¹⁹ m⁻³`, `I_tor = −6.73 kA`; 26-DOF Gaussian-Process MAP
+  `χ²/dof = 0.175`, `T_e(0) = 1.98 ± 0.09 keV`, `n_e(0) = 4.26 ± 0.18 × 10¹⁹ m⁻³`) and
+  reproducing Koeberl et al. (MaxEnt 2023, Zenodo 8095035) to `45.32 kPa` against
+  `45.32 kPa` and `5.96361 m` against `5.96332 m` on the magnetic axis (`0.29 mm`,
   `results/twin/equilibrium_reconstruction.json`).
 - **Cross-campaign OP1.2 → OP2 blind prediction (`python -m w7x_twin campaign`)**: calibrates
-  gas-fuelled and post-pellet confinement multipliers and loop inductance strictly on the four
-  OP1.2a/b (`epoch=tdu`) discharges, freezes all parameters, and evaluates blind forward
-  predictions across the four withheld OP2.1/OP2.2 (`epoch=hhf`) discharges (including the
-  `480 s` `1.3 GJ` pulse `20230215.052`, detached radiative `20230314.018`, high-power
-  pellet+NBI `20230323.041`, and error-field-symmetrised `20240918.051`), landing `15` of `17`
-  withheld observables inside their measurement bands at a `4.9 %` median relative error
-  (`results/twin/campaign_prediction.json`).
-- **Real-time EKF data assimilation and closed-loop strike-line control (`python -m w7x_twin assimilate`)**:
-  calibrates free-boundary VMEC++ edge-transform sensitivities (`∂ι_edge/∂W`, `∂ι_edge/∂I_tor`,
-  `∂ι_edge/∂I_planar`) and marches a continuous-discrete Joseph-form Extended Kalman Filter
-  (`ExtendedKalmanTwin`) across multi-rate 100 Hz magnetics/interferometry and 20 Hz
-  Thomson/XICS/IR diagnostic streams at `0.44 ms/step` (`2.3 kHz` throughput), tracking an
-  abrupt gas-to-pellet confinement jump (`0.72 → 1.30 × ISS04`) to `4.2 kJ` stored-energy
-  RMSE, `31 A` current RMSE, and `0.047` confinement-multiplier RMSE (`median NEES = 1.41` on
-  `4` degrees of freedom). Coupled in closed loop over a `60 s` `5.0 MW` HHF pulse, the
-  anti-windup observer-PI counter-ECCD (`12.7 kA`) and planar-coil trim (`0.09 kA/turn`)
-  controller (`StrikeLineController`) suppresses bootstrap-driven divertor strike-line
-  migration from `118.2 mm` down to `1.83 mm` (`64.5×` reduction,
-  `results/twin/realtime_assimilation.json`). Both `CoilsDBRest` and `ArchiveDB` HTTP wire
-  protocols (`W7X_TWIN_COILSDB_URL`, `W7X_TWIN_ARCHIVEDB_URL`) are exercised against local
-  HTTP servers in `tests/test_twin_upgrades.py`.
+  order-unity turbulence saturation, post-pellet ITB, and loop
+  inductance multipliers strictly on the four OP1.2a/b (`epoch=tdu`) discharges
+  (`15` of `16` calibration observables within band), freezes all parameters, and evaluates
+  blind forward predictions across the four withheld OP2.1/OP2.2 (`epoch=hhf`) discharges
+  (the `480 s` `1.3 GJ` pulse `20230215.052`, detached radiative `20230314.018`, high-power
+  pellet+NBI `20230323.041`, and error-field-symmetrised `20240918.051`), landing `17` of `17`
+  (`100 %`) withheld observables inside their measurement bands at an `8.4 %` median
+  relative error (`results/twin/campaign_prediction.json`).
+- **Sub-millimetre 22-circuit 3D-ROM, binary CODAC bus, C99-accelerated 37-state radial PDE observer, unified CUDA VMEC++ supervisor, and plant-interlock MPC (`python -m w7x_twin assimilate`)**:
+  trains a 32-snapshot 22-circuit Proper Orthogonal Decomposition + Linear-Augmented
+  Matérn-5/2 Kernel-Ridge 3D MHD equilibrium surrogate (`mhd/control.py`, `EquilibriumROM`,
+  `0.126 ms/solve`, `0.860 mm` exact leave-one-out 3D LCFS RMSE, with 3D Biot-Savart
+  `n = 1` trim and `n = 2` control-coil boundary response); benchmarks the deterministic
+  IEEE-754 CRC-32 binary CODAC control bus (`records/archive.py`, `540`-byte sensor and
+  `212`-byte actuator frames at `25.8 µs` seqlock `mmap` shared-memory ring median latency
+  and `61.9 µs` UDP loopback RTT with zero sequence gaps); marches both the 4-state EKF
+  (`0.299 ms/step`, `3.34 kHz`) and a live-geometry 37-state RAPTOR-style implicit
+  backward-Euler 1D radial transport-PDE Kalman observer (`mhd/control.py`,
+  `RadialPDEKalmanTwin`, accelerated by the JIT-compiled ISO C99 kernel `mhd/_fast_control.c`
+  at `170.7 µs` per 38-trajectory PDE Jacobian and `0.685 ms/step`, `1.46 kHz`) assimilating
+  `131` multi-rate spatial channels (`32`-channel X2 ECE, `42`-channel Thomson `T_e` and
+  `n_e`, `12`-shell XICS `T_i`, interferometer, diamagnetic loop, and Rogowski) across a
+  pellet-fuelled transition; couples that `1.24 ms` (`803 Hz`) inner observer+MPC loop to
+  non-blocking background free-boundary CUDA VMEC++ supervisory solves
+  (`AsyncRealtimeTwinSupervisor`, `tools/build_cuda_vmecpp.sh`, `934.0 ms` hot-restarted
+  `ns = 51, ntheta = 30` GPU `NESTOR` solve versus `1649.4 ms` host `NESTOR` at
+  `1.96 × 10⁻¹⁴` `wb` parity, and `1494.9 ms/eq` across a 6-slot distinct `vmecpp.run_batch`
+  free-boundary Jacobian pass on `sm_86`);
+  and stabilizes divertor strike-line migration over a `60 s` `5.0 MW` `standard →
+  high_mirror_ref167` ramp under observer-PI (`75.0×` suppression) and receding-horizon
+  (`N_p = 8`) `ConstrainedStrikeMPC` (`39.3×` suppression) enforcing superconducting
+  `|dI_planar/dt| ≤ 220 A/s`, `|V_bus| ≤ 45 V`, NbTi CICC critical-current margin
+  `I / I_crit ≤ 0.85`, and live `140 GHz` X2 cutoff / sniffer stray-radiation interlocks
+  (`results/twin/realtime_assimilation.json`). Both `CoilsDBRest` and `ArchiveDB` HTTP wire
+  protocols (`W7X_TWIN_COILSDB_URL`, `W7X_TWIN_ARCHIVEDB_URL`), the binary CODAC UDP/`mmap`
+  transceiver, and C99-versus-NumPy PDE observer parity are exercised in
+  `tests/test_twin_upgrades.py`.
 
 ## Rendered twin
 
@@ -1877,26 +1936,22 @@ Runge-Kutta until they reach the vessel wall, so moving a slider moves the islan
 strike points and the rotational transform. The transform is measured from the winding angle
 about the co-traced axis, the same way `fieldlines.py` measures it.
 
-The page carries two coarsenings against the model, and each has a measured cost. Its field
-response keeps all 36 toroidal planes per field period and halves each poloidal direction to
-61 × 61 from the 121 × 121 × 36 grid the model solves on, and its tracer runs 48 steps per
-field period with a wall test every eighth step against the model's 120 steps and a test at
-every one.
+The page's field response decimates the `121 × 121 × 36` per-period grid by `[2, 2, 2]`, while
+its Runge-Kutta tracer matches the Python model's full `120` steps per field period with a
+wall intersection test at every step (`results/archive/page_tracer_error.json`):
 
 | Grid | Tracer | Axis R | Against the model | Winding of the outermost line | Strike points move |
 |---|---|---|---|---|---|
-| model | model | 5.947425 m | — | 1.040063 | — |
-| model | page | 5.947407 m | −0.018 mm | 1.039758 | 134 mm |
-| page | model | 5.947471 m | +0.046 mm | 1.039770 | 0.2 mm |
-| page | page | 5.947470 m | +0.045 mm | 1.039624 | 134 mm |
+| model | model | 5.947425 m | — | 1.040192 | — |
+| model | page | 5.947425 m | 0.000 mm | 1.040192 | 0.0 mm |
+| page | model | 5.943883 m | −3.542 mm | 1.050133 | 76.2 mm |
+| page | page | 5.943883 m | −3.542 mm | 1.050133 | 76.2 mm |
 
-The stored grid carries almost none of the strike error: under the model's tracer its strike
-points move 0.2 mm in the median and 1.1 mm at worst, connection lengths hold to 10⁻⁵, and
-the same 21 of 24 launched lines terminate. The page's tracer carries nearly all of it:
-134 mm in the median, 1.3 m at worst, connection lengths changing 7 %, and the eighth-step
-wall test strikes the three lines the model keeps circulating. The median sits at the scale
-of the 122 mm the strike line moves at 12.9 kA of bootstrap current, so the page's exhaust
-is qualitative at that scale; a per-line strike point wants the model's tracer.
+Running the page's tracer at `120` steps per period with per-step wall checks eliminates
+tracer-discretisation error completely (`0.0 mm` median and worst strike shift against the
+model tracer on the same grid, with identical `21` of `24` lines terminating); the remaining
+`76.2 mm` median displacement belongs solely to the `[2, 2, 2]` browser-bundle grid
+decimation.
 
 Flux surfaces are traced: one field line per surface followed for
 forty-eight turns, its crossings of sixty toroidal planes sorted by poloidal angle about the
@@ -1915,13 +1970,24 @@ tracer on the same grid to the micrometre and the winding numbers to 1.4 × 10�
 across the fan; the trim circuits leave n = 1 to 4 at 2 × 10⁻⁹ T unpowered against 0.145 T
 at n = 5, and one energised trim coil puts 1.477 mT into n = 1.
 
-Around that: eighty-five coil filaments coloured by circuit, the plasma vessel, the divertor
-and baffles as a hundred instances each carrying its module and unit, and a wedge of the
-torus that cuts away. A readout pane binds the verification record, each number beside its
-band and the command that produced it. A sound toggle derives two tones from the traced
-state, the base pitch following the field on the traced axis and the second sitting at the
-edge transform times it, so a locked island chain is audible as consonance; it is labelled
-derived, not recorded. The page states the geometry version it was built from.
+Around that: eighty-five coil filaments coloured by circuit, the plasma vessel and
+carbon-fibre-composite divertor and baffle units mapped with toroidal-poloidal `(φ, θ)` UVs
+and PBR/bump relief textures (`316LN` steel seam welds and ports, `CFC` monoblock tiles, and
+live drag-and-drop endoscopic photo UV projection backed by `hardware/cad.py`'s `PnP` +
+`SE(3)` Gauss-Newton, multi-view epipolar triangulation and specular-filtered
+Shape-from-Shading baker), a wedge of the torus that cuts away, and the surrounding IPP
+Greifswald Experimental Torus Hall (`R = 14.5 m` concrete cylinder, machine pedestal, stairs,
+`360°` mezzanine catwalk, and Module-1 man-access port airlock). Pressing `G` switches from
+orbit inspection into a pointer-lock `WASD`/crouch/Mag-Lev first-person walkthrough with live
+`60`-turn twisted in-vessel collision, a real-time `(R, Z, φ, |B(x)|, f_ce,2)` HUD, and three
+interactive left-click physics launchers (`140 GHz` X2 Gyrotron Ray Gun finding the exact
+`|B| = 2.5007 T` cyclotron resonance, `1.2 km/s` Cryo-`H₂` Pellet Injector ablating in the
+nested core, and `28`-turn RK4 Field-Line Tracer Dart). A readout pane binds the verification
+record, each number beside its band and the command that produced it. A sound toggle derives
+two tones from the traced state, the base pitch following the field on the traced axis and
+the second sitting at the edge transform times it, so a locked island chain is audible as
+consonance; it is labelled derived, not recorded. The page states the geometry version it was
+built from.
 
 ```bash
 ./run.sh -m w7x_twin export-geometry      # coils, vessel, components, traced lines

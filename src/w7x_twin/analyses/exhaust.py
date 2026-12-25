@@ -60,26 +60,10 @@ load_coefficients = _common.radial_coefficients
 def fanned_strikes(vacuum, wout, lines: int, vessel, elements):
     """Strikes of one fan per launch plane, each anchored to its own axis and boundary
     cut and remapped onto the first plane's separatrix; returns them with that radius."""
-    period = 2.0 * np.pi / walls.NUM_FIELD_PERIODS_DEFAULT
-    separatrix = None
-    per_plane = []
-    for index in range(LAUNCH_PLANES):
-        phi = index * period / LAUNCH_PLANES
-        starts, _, axis_z, outboard = fieldlines.fan_starts(
-            vacuum, wout, LAYER, lines, plane_phi=phi
-        )
-        if separatrix is None:
-            separatrix = outboard
-        section, _ = fieldlines.trace(
-            vacuum, starts, np.full(starts.shape, axis_z), turns=TURNS,
-            plane_phi=phi, vessel=vessel, components=elements,
-        )
-        per_plane.append(
-            dataclasses.replace(
-                section.strikes, start_r=separatrix + (starts - outboard)
-            )
-        )
-    return fieldlines.Strikes.concatenate(per_plane), separatrix
+    return fieldlines.fanned_strikes(
+        vacuum, wout, lines, vessel, elements,
+        layer=LAYER, launch_planes=LAUNCH_PLANES, turns=TURNS,
+    )
 
 
 def run_exhaust() -> int:
@@ -1309,6 +1293,40 @@ def run_sol3d() -> int:
         f"{detached['radiation_centroid_parallel_fraction']:.3f}"
     )
 
+    # Full 3D (r, theta_island, s_||) field-traced stochastic/5-5 magnetic-island-mesh transport
+    # with poloidal cross-X-point diffusion, ExB drifts, and H2/H2+ MAR Monte Carlo neutrals
+    inc_med = float(np.nanmedian(sine_by_line)) if np.any(np.isfinite(sine_by_line)) else 0.045
+    lc_med = float(np.nanmedian(strikes.connection_length_m[mask])) if np.any(mask) else 115.0
+    island_attached = edge.solve_island_mesh_sol(
+        1.5e19, crossing, connection_length_m=lc_med, incidence_sin=inc_med,
+        carbon_fraction=carbon, b0_t=abs(float(equilibrium.wout.b0)), field_sense=1,
+        strikes=strikes, separatrix_r_m=separatrix,
+    )
+    island_detached = edge.solve_island_mesh_sol(
+        8.0e19, crossing, connection_length_m=lc_med, incidence_sin=inc_med,
+        carbon_fraction=carbon, b0_t=abs(float(equilibrium.wout.b0)), field_sense=1,
+        strikes=strikes, separatrix_r_m=separatrix,
+    )
+    island_reversed = edge.solve_island_mesh_sol(
+        2.0e19, crossing, connection_length_m=lc_med, incidence_sin=inc_med,
+        carbon_fraction=carbon, b0_t=abs(float(equilibrium.wout.b0)), field_sense=-1,
+        strikes=strikes, separatrix_r_m=separatrix,
+    )
+    island_forward = edge.solve_island_mesh_sol(
+        2.0e19, crossing, connection_length_m=lc_med, incidence_sin=inc_med,
+        carbon_fraction=carbon, b0_t=abs(float(equilibrium.wout.b0)), field_sense=1,
+        strikes=strikes, separatrix_r_m=separatrix,
+    )
+    print(
+        f"5/5 island-mesh X-point condensation: X-point radiation share rises from "
+        f"{100.0 * island_attached.x_point_radiation_fraction:.1f}% to "
+        f"{100.0 * island_detached.x_point_radiation_fraction:.1f}% at detachment; "
+        f"ExB upper/lower load ratio flips {island_forward.upper_to_lower_power_ratio:.3f} (fwd) -> "
+        f"{island_reversed.upper_to_lower_power_ratio:.3f} (rev); "
+        f"3D Monte Carlo baffle pump {100.0 * island_detached.neutrals.baffle_pumped_fraction:.1f}% "
+        f"(p_sub = {island_detached.neutrals.subdivertor_pressure_pa:.3f} Pa)"
+    )
+
     write_record(
         SOL3D_OUT,
         {
@@ -1324,6 +1342,24 @@ def run_sol3d() -> int:
                 "parallel_cells": int(len(reference_sol.parallel_fraction)),
             },
             "density_ramp": scan_rows,
+            "island_mesh_5_5_and_mc_neutrals": {
+                "attached_1p5e19": {
+                    "peak_target_heat_flux_w_m2": island_attached.peak_target_heat_flux_w_m2,
+                    "x_point_radiation_fraction": island_attached.x_point_radiation_fraction,
+                    "detached_fraction": island_attached.detached_fraction,
+                    "monte_carlo_neutrals": dataclasses.asdict(island_attached.neutrals),
+                },
+                "detached_8p0e19": {
+                    "peak_target_heat_flux_w_m2": island_detached.peak_target_heat_flux_w_m2,
+                    "x_point_radiation_fraction": island_detached.x_point_radiation_fraction,
+                    "detached_fraction": island_detached.detached_fraction,
+                    "monte_carlo_neutrals": dataclasses.asdict(island_detached.neutrals),
+                },
+                "exb_field_reversal_2p0e19": {
+                    "forward_upper_to_lower_ratio": island_forward.upper_to_lower_power_ratio,
+                    "reversed_upper_to_lower_ratio": island_reversed.upper_to_lower_power_ratio,
+                },
+            },
             "reference_2e19": {
                 "radial_offsets_m": reference_sol.radial_offsets_m.tolist(),
                 "parallel_fraction": reference_sol.parallel_fraction.tolist(),

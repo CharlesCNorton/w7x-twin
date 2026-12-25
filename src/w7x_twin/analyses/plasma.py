@@ -367,6 +367,39 @@ def run_deposition() -> int:
         f"{published.value:.2f} ({'inside' if inside else 'outside'} its band)"
     )
 
+    # Relativistic Fisch-Boozer / Cohen + Ohkawa trapped-particle ECCD along the X2 ray
+    s_map_bean = flux_label_map(equilibrium, 0.0)
+    _, ray_x2_cd = ray_traced_deposition(
+        twin, equilibrium, analysis.minor_radius_m, profiles, s, power, mode=-1
+    )
+    eccd_co = transport.integrate_ray_eccd(
+        ray_x2_cd,
+        lambda pt: float(s_map_bean([[np.hypot(pt[0], pt[1]), pt[2]]])[0]),
+        equilibrium.wout,
+        lambda pt: float(profiles.density(np.array([float(s_map_bean([[np.hypot(pt[0], pt[1]), pt[2]]])[0])]))[0]),
+        lambda pt: float(profiles.electron_temperature(np.array([float(s_map_bean([[np.hypot(pt[0], pt[1]), pt[2]]])[0])]))[0]),
+        power_w=power,
+        launch_n_parallel=0.20,
+        z_effective=1.45,
+        s_grid=s,
+    )
+    eccd_counter = transport.integrate_ray_eccd(
+        ray_x2_cd,
+        lambda pt: float(s_map_bean([[np.hypot(pt[0], pt[1]), pt[2]]])[0]),
+        equilibrium.wout,
+        lambda pt: float(profiles.density(np.array([float(s_map_bean([[np.hypot(pt[0], pt[1]), pt[2]]])[0])]))[0]),
+        lambda pt: float(profiles.electron_temperature(np.array([float(s_map_bean([[np.hypot(pt[0], pt[1]), pt[2]]])[0])]))[0]),
+        power_w=power,
+        launch_n_parallel=-0.20,
+        z_effective=1.45,
+        s_grid=s,
+    )
+    print(
+        f"ray-traced Fisch-Boozer + Ohkawa X2 ECCD ({power / 1e6:.1f} MW, N_|| = +-0.20): "
+        f"co = {eccd_co.driven_current_a / 1e3:+.2f} kA, counter = {eccd_counter.driven_current_a / 1e3:+.2f} kA "
+        f"({abs(eccd_co.efficiency_ka_per_mw):.2f} kA/MW, gamma_CD = {eccd_co.gamma_cd_dimensionless:.4f})"
+    )
+
     write_record(
         DEPOSITION_OUT,
         {
@@ -375,6 +408,13 @@ def run_deposition() -> int:
             "cutoff_density_m3": cutoff,
             "o_mode_cutoff_density_m3": transport.o_mode_cutoff_density_m3(),
             "beam_energy_ev": BEAM_ENERGY_EV,
+            "ray_traced_eccd": {
+                "co_npar_0p20_current_a": eccd_co.driven_current_a,
+                "counter_npar_m0p20_current_a": eccd_counter.driven_current_a,
+                "efficiency_ka_per_mw": abs(eccd_co.efficiency_ka_per_mw),
+                "gamma_cd_dimensionless": eccd_co.gamma_cd_dimensionless,
+                "peak_s": eccd_co.peak_s,
+            },
             "s": s.tolist(),
             "field_t": field.tolist(),
             "ion_power_fraction": ion.tolist(),
@@ -550,6 +590,20 @@ def run_density() -> int:
         f"{high:.1f}"
     )
 
+    # First-principles quasilinear 3D Boozer curvature + thermodiffusive turbulent particle pinch
+    eq_dens = twin.solve(twin.state("standard"), SCAN)
+    booz_mid = neoclassical.boozer_surface(eq_dens.wout, 0.49)
+    gk_mid = transport.solve_local_itg_tem_point(
+        booz_mid, a_lti=2.2, a_lte=2.6, a_ln=1.2, te_over_ti=1.35
+    )
+    gk_pinch_m_s = float(gk_mid.pinch_over_diffusivity_per_m * calibrated.diffusivity_m2_s)
+    gk_model = dataclasses.replace(calibrated, pinch_m_s=gk_pinch_m_s)
+    gk_gas = transport.solve_density(ionisation, s, minor, edge_density, gk_model)
+    print(
+        f"quasilinear 3D ITG/TEM inward particle pinch on s = 0.49: V_r = {gk_pinch_m_s:+.3f} m/s "
+        f"(V_r/D = {gk_mid.pinch_over_diffusivity_per_m:+.2f} m^-1) -> gas peaking {gk_gas.peaking:.3f}"
+    )
+
     write_record(
         DENSITY_OUT,
         {
@@ -559,6 +613,12 @@ def run_density() -> int:
             "published_band": [low, high],
             "sources": rows,
             "calibrated_pinch_m_s": pinch,
+            "gyrokinetic_quasilinear_pinch": {
+                "radial_pinch_over_diffusivity_per_m": gk_mid.pinch_over_diffusivity_per_m,
+                "predicted_radial_pinch_m_s": gk_pinch_m_s,
+                "gas_fuelled_peaking": gk_gas.peaking,
+                "inside_published": bool(low <= gk_gas.peaking <= high),
+            },
             "sources_at_calibrated_pinch": at_pinch,
             "gas_fuelled": {
                 "ionisation_centroid_s": weighted,
@@ -1184,6 +1244,46 @@ def run_bootstrap() -> int:
         f"remaining difference is"
     )
 
+    # Speed-coupled Rosenbluth-Fokker-Planck + tangential grad-B precession + Phi_1 + 4D SFINCS solve
+    s_fp = np.array([0.10, 0.25, 0.45, 0.65, 0.85], dtype=float)
+    r_fp = float(equilibrium.wout.Aminor_p) * np.sqrt(s_fp)
+    ne_fp = discharge_profiles.density(s_fp)
+    te_fp = discharge_profiles.electron_temperature(s_fp)
+    ti_fp = discharge_profiles.ion_temperature(s_fp)
+    dln_n_fp = np.gradient(np.log(np.maximum(ne_fp, 1e15)), r_fp)
+    dln_te_fp = np.gradient(np.log(np.maximum(te_fp, 10.0)), r_fp)
+    dln_ti_fp = np.gradient(np.log(np.maximum(ti_fp, 10.0)), r_fp)
+    er_fp = np.interp(s_fp, s_probe, ambipolar)
+    j_fp_prof = []
+    phi1_rows = []
+    for k_i, sv in enumerate(s_fp):
+        bz = neoclassical.boozer_surface(equilibrium.wout, float(sv))
+        tbl_near = min(coefficients.tables, key=lambda t: abs(t.s - float(sv)))
+        fp_res = neoclassical.solve_fokker_planck_surface(
+            bz, tbl_near, float(ne_fp[k_i]), float(te_fp[k_i]), float(ti_fp[k_i]),
+            float(dln_n_fp[k_i]), float(dln_te_fp[k_i]), float(dln_ti_fp[k_i]),
+            float(er_fp[k_i]), carbon_fraction=CARBON_FRACTION,
+        )
+        j_fp_prof.append(fp_res.j_bootstrap_fokker_planck_a_m2 * abs(float(equilibrium.wout.b0)))
+        phi1_rows.append(dataclasses.asdict(fp_res))
+    dk4d_mid = neoclassical.solve_4d_drift_kinetic_surface(
+        neoclassical.boozer_surface(equilibrium.wout, 0.25),
+        float(ne_fp[1]), float(ti_fp[1]), float(dln_n_fp[1]), float(dln_ti_fp[1]),
+        radial_field_v_m=float(er_fp[1]), species="ion",
+    )
+    jdotb_fp = np.interp(s_probe, s_fp, np.asarray(j_fp_prof, dtype=float))
+    fp_sat_a = enclosed_current(equilibrium, s_probe, jdotb_fp)
+    fp_diff = diffuse(
+        equilibrium, s_probe, jdotb_fp, balance, seeded,
+        coefficients=coefficients, ripple=ripple,
+    )
+    fp_reached = fp_diff["current_at_measured_time_a"]
+    print(
+        f"  speed-coupled Fokker-Planck + grad-B saturates at {fp_sat_a / 1e3:6.2f} kA, "
+        f"reaching {fp_reached / 1e3:6.2f} kA at {MEASURED_TIME_S:.0f} s "
+        f"(Phi_1 rms up to {max(r['phi1_rms_v'] for r in phi1_rows):.1f} V)"
+    )
+
     write_record(
         BOOTSTRAP_OUT,
         {
@@ -1197,6 +1297,13 @@ def run_bootstrap() -> int:
             "attribution": attribution,
             "redl_total_current_a": enclosed_current(equilibrium, s_redl, redl),
             "diffused": diffused,
+            "fokker_planck_speed_coupled_and_phi1": {
+                "saturated_current_a": float(fp_sat_a),
+                **fp_diff,
+                "within_published_accuracy": bool(low <= abs(fp_reached) <= high),
+                "surfaces": phi1_rows,
+                "sfincs_4d_energy_coupled_s025": dataclasses.asdict(dk4d_mid),
+            },
             "measured_current_a": measured.value,
             "measured_time_s": MEASURED_TIME_S,
             "measured_source": measured.source,

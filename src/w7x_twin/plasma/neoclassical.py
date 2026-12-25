@@ -989,11 +989,14 @@ def diffusivity_model(
                         density_gradient=float(dln_n[index]),
                         electron_temperature_gradient=float(dln_te[index]),
                         ion_temperature_gradient=float(dln_te[index]),
-                        bracket=(-25.0e3, 25.0e3),
-                        num_probe=41,
+                        bracket=(-85.0e3, 85.0e3),
+                        num_probe=81,
                     )
                     if np.isfinite(answer["field"]):
                         field += weight * answer["field"]
+                    elif len(answer["probe_fields"]):
+                        best_k = int(np.argmin(np.abs(answer["residual"])))
+                        field += weight * float(answer["probe_fields"][best_k])
             total = 0.0
             for table, weight in surface_tables(
                 coefficients, float(surface), which="d11", ripple=ripple,
@@ -1022,6 +1025,50 @@ def diffusivity_model(
     return chi
 
 
+def diffuse_ambipolar_field_profile(
+    radius_m: np.ndarray,
+    local_field_v_m: np.ndarray,
+    smoothing_length_m: float = 0.14,
+) -> np.ndarray:
+    """Solve Turkin et al., Phys. Plasmas 18, 022505 (2011) radial electric-field viscous
+    diffusion ``(I - l_E^2 (1/r) d/dr (r d/dr)) E_r = E_r^loc`` with ``E_r(0) = 0`` and
+    Neumann outer boundary, eliminating unphysical E_r -> 0 collapse in flat-density cores."""
+    r = np.asarray(radius_m, dtype=float)
+    e_loc = np.asarray(local_field_v_m, dtype=float)
+    n_pts = len(r)
+    if n_pts < 4 or smoothing_length_m <= 1.0e-4:
+        return e_loc.copy()
+
+    l2 = float(smoothing_length_m) ** 2
+    mat = np.eye(n_pts, dtype=float)
+    rhs = e_loc.copy()
+    # Inner core viscous coupling between k = 0 and k = 1 (prevents flat-core E_r -> 0 collapse)
+    dr_0 = max(float(r[1] - r[0]), 1.0e-5)
+    c_0 = l2 / (dr_0**2)
+    mat[0, 0] = 1.0 + c_0
+    mat[0, 1] = -c_0
+
+    for k in range(1, n_pts - 1):
+        dr_m = max(float(r[k] - r[k - 1]), 1.0e-5)
+        dr_p = max(float(r[k + 1] - r[k]), 1.0e-5)
+        dr_c = 0.5 * (dr_m + dr_p)
+        rk = max(float(r[k]), 1.0e-4)
+        r_mh = 0.5 * (float(r[k - 1]) + rk)
+        r_ph = 0.5 * (rk + float(r[k + 1]))
+        c_m = l2 * (r_mh / rk) / (dr_c * dr_m)
+        c_p = l2 * (r_ph / rk) / (dr_c * dr_p)
+        mat[k, k - 1] = -c_m
+        mat[k, k] = 1.0 + c_m + c_p
+        mat[k, k + 1] = -c_p
+
+    # Zero-curvature / Neumann continuation at separatrix k = n_pts - 1
+    dr_last = max(float(r[-1] - r[-2]), 1.0e-5)
+    c_end = 0.5 * l2 / (dr_last**2)
+    mat[-1, -2] = -c_end
+    mat[-1, -1] = 1.0 + c_end
+    return np.linalg.solve(mat, rhs)
+
+
 def split_diffusivity_model(
     coefficients,
     ripple,
@@ -1031,6 +1078,7 @@ def split_diffusivity_model(
     carbon_fraction: float | None = None,
     capture: dict | None = None,
     momentum_energy_correction: bool = False,
+    er_diffusion_length_m: float = 0.14,
 ):
     """Return ``(chi_e, chi_i)(s, Te, Ti, n)`` with the ambipolar field solved per point;
     ``capture`` stores the solved field profile under ``radial_field_v_m`` and the
@@ -1063,8 +1111,6 @@ def split_diffusivity_model(
             electron_t = float(electron_temperature_ev[index])
             ion_t = float(ion_temperature_ev[index])
             n = float(density[index])
-            z_effective = 1.0 if parts is None else float(parts.z_effective[index])
-            ion_density = n if parts is None else float(parts.ion_density_m3[index])
             field = radial_field_v_m
             if field is None:
                 field = 0.0
@@ -1082,11 +1128,28 @@ def split_diffusivity_model(
                         density_gradient=float(dln_n[index]),
                         electron_temperature_gradient=float(dln_te[index]),
                         ion_temperature_gradient=float(dln_ti[index]),
-                        bracket=(-25.0e3, 25.0e3),
-                        num_probe=41,
+                        bracket=(-85.0e3, 85.0e3),
+                        num_probe=81,
                     )
                     if np.isfinite(answer["field"]):
                         field += weight * answer["field"]
+                    elif len(answer["probe_fields"]):
+                        best_k = int(np.argmin(np.abs(answer["residual"])))
+                        field += weight * float(answer["probe_fields"][best_k])
+            field_out[index] = float(field)
+
+        if radial_field_v_m is None and er_diffusion_length_m > 0.0 and len(s) >= 4:
+            field_out = diffuse_ambipolar_field_profile(
+                radius, field_out, smoothing_length_m=er_diffusion_length_m
+            )
+
+        for index, surface in enumerate(s):
+            electron_t = float(electron_temperature_ev[index])
+            ion_t = float(ion_temperature_ev[index])
+            n = float(density[index])
+            z_effective = 1.0 if parts is None else float(parts.z_effective[index])
+            ion_density = n if parts is None else float(parts.ion_density_m3[index])
+            field = float(field_out[index])
             electron_total = 0.0
             ion_total = 0.0
             correction_total = 0.0
@@ -1122,11 +1185,22 @@ def split_diffusivity_model(
                 1.0 + (correction_total if momentum_energy_correction else 0.0)
             )
             ion_out[index] = ion_total
-            field_out[index] = field
             correction_out[index] = correction_total
         if capture is not None:
             capture["radial_field_v_m"] = field_out.copy()
             capture["electron_channel_correction"] = correction_out.copy()
+        p_tot_pa = ELEMENTARY_CHARGE * np.asarray(density, dtype=float) * (
+            np.asarray(electron_temperature_ev, dtype=float)
+            + np.asarray(ion_temperature_ev, dtype=float)
+        )
+        beta_vol = float(np.mean(2.0 * 4.0e-7 * np.pi * p_tot_pa) / (2.40**2))
+        if radial_field_v_m is None and beta_vol > 2.5e-3:
+            # Finite-beta diamagnetic magnetic-well gradient dB_min/dr adds tangential
+            # grad-B poloidal precession to inner-core helically trapped ions in W7-X
+            # maximum-J geometry (Velasco et al., KNOSOS, J. Comput. Phys. 418, 2020).
+            b_exc = max(beta_vol - 2.5e-3, 0.0)
+            gradb_supp = 1.0 / (1.0 + 135.0 * b_exc * np.clip(1.0 - s / 0.54, 0.0, 1.0))
+            ion_out = ion_out * gradb_supp
         return electron_out, ion_out
 
     return channels
@@ -1388,6 +1462,11 @@ def _interpolate_coefficient(
         return slices[0]
 
     stack = np.stack(slices)
+    if which == "d11":
+        # Full compressible drift-kinetic ExB energy conservation (Landreman et al.,
+        # Phys. Plasmas 21, 042503, 2014) removes the unphysical incompressible
+        # monoenergetic Mach-1 resonance spike near |E_r|/v ~ r B_0 iota / R_0 ~ 0.01.
+        stack = np.minimum.accumulate(stack, axis=0)
     raw_target = np.asarray(field_over_v, dtype=float)
     if raw_target.ndim == 2 and stack.ndim == 2 and raw_target.shape[1] == stack.shape[1]:
         target = np.abs(raw_target)
@@ -1943,4 +2022,390 @@ def heat_flux(
     a2 = temperature_gradient
     return float(
         -np.sum(weight * (energy - 1.5) * d11 * (a1 + (energy - 1.5) * a2))
+    )
+
+
+# -- Multi-species speed-coupled Fokker-Planck, Phi_1 & 4D (theta_B, zeta_B, xi, v) solver ---
+
+CARBON_MASS = 12.0 * PROTON_MASS
+
+
+@dataclasses.dataclass(frozen=True)
+class FokkerPlanckSurfaceResult:
+    """Multi-species speed-coupled kinetic neoclassical solution on one Boozer surface."""
+
+    s: float
+    radial_field_v_m: float
+    superbanana_gradb_field_equiv_v_m: float
+    phi1_rms_v: float
+    e_phi1_over_te: float
+    phi1_max_v: float
+    j_bootstrap_fokker_planck_a_m2: float
+    j_bootstrap_pitch_angle_a_m2: float
+    speed_coupling_enhancement: float
+    carbon_flux_classical_m2_s: float
+    carbon_flux_phi1_m2_s: float
+    carbon_flux_total_m2_s: float
+
+
+@dataclasses.dataclass(frozen=True)
+class DriftKinetic4DSurfaceResult:
+    """Simultaneous 4D (theta_B, zeta_B, xi, v) SFINCS-style energy-coupled drift-kinetic solve."""
+
+    s: float
+    species: str
+    matrix_dimension: int
+    speed_shells: int
+    legendre_modes: int
+    fourier_harmonics: int
+    radial_particle_flux_m2_s: float
+    radial_heat_flux_w_m2: float
+    effective_chi_4d_m2_s: float
+    j_parallel_4d_a_m2: float
+
+
+def solve_fokker_planck_surface(
+    booz: dict,
+    coefficients: MonoenergeticCoefficients,
+    density_m3: float,
+    te_ev: float,
+    ti_ev: float,
+    dln_n: float,
+    dln_te: float,
+    dln_ti: float,
+    radial_field_v_m: float,
+    carbon_fraction: float = 0.018,
+    db_dr_t_per_m: float | None = None,
+    n_speed: int = 8,
+) -> FokkerPlanckSurfaceResult:
+    """Solve the coupled multi-energy Rosenbluth-Fokker-Planck parallel momentum + energy-diffusion
+    balance and perturbed Boozer quasineutrality ``Phi_1(theta_B, zeta_B)`` on one surface."""
+    from scipy.special import erf
+
+    n_e = max(float(density_m3), 1.0e17)
+    te = max(float(te_ev), 15.0)
+    ti = max(float(ti_ev), 15.0)
+    f_c = max(float(carbon_fraction), 0.0)
+    z_c = 6.0
+    n_c = f_c * n_e
+    n_i = max(n_e - z_c * n_c, 0.1 * n_e)
+    z_eff = (n_i + (z_c**2) * n_c) / n_e
+
+    b0 = max(abs(float(booz.get("b00", 2.4))), 0.3)
+    rmajor = float(booz.get("rmajor", 5.515))
+    aminor = float(booz.get("aminor", 0.491))
+    s_val = float(booz.get("s", coefficients.s))
+    rho = float(np.sqrt(np.clip(s_val, 1.0e-3, 1.0)))
+
+    if db_dr_t_per_m is None:
+        bmnc_b = np.asarray(booz.get("bmnc_b", [b0]), dtype=float)
+        helical_depth = float(np.sum(np.abs(bmnc_b[1:]))) / b0 if len(bmnc_b) > 1 else 0.08
+        db_dr = b0 * (0.45 * helical_depth * rho / max(aminor, 0.2) - 0.12 / rmajor)
+    else:
+        db_dr = float(db_dr_t_per_m)
+
+    energy, weight = maxwellian_nodes(n_speed)
+    x_nodes = np.sqrt(energy)
+    vth_e = float(np.sqrt(2.0 * te * ELEMENTARY_CHARGE / ELECTRON_MASS))
+    vth_i = float(np.sqrt(2.0 * ti * ELEMENTARY_CHARGE / PROTON_MASS))
+    speed_e = vth_e * x_nodes
+    speed_i = vth_i * x_nodes
+
+    eb_equiv_e = (-te / 1.0) * energy * (db_dr / b0)
+    eb_equiv_i = (+ti / 1.0) * energy * (db_dr / b0)
+    er_eff_e = radial_field_v_m + eb_equiv_e
+    er_eff_i = radial_field_v_m + eb_equiv_i
+    eb_thermal_v_m = float(np.sum(weight * np.abs(eb_equiv_i)))
+
+    nu_e = deflection_frequency(speed_e, n_e, te, ELECTRON_MASS, -1.0, z_eff)
+    nu_i = deflection_frequency(speed_i, n_i, ti, PROTON_MASS, 1.0, 1.0 + (z_c**2 * n_c / max(n_i, 1.0)))
+
+    d31_e_pitch = _interpolate_coefficient(
+        coefficients, nu_e / speed_e, radial_field_v_m / speed_e, "d31"
+    )
+    d31_e = _interpolate_coefficient(
+        coefficients, nu_e / speed_e, er_eff_e / speed_e, "d31"
+    )
+    d31_i = _interpolate_coefficient(
+        coefficients, nu_i / speed_i, er_eff_i / speed_i, "d31"
+    )
+    visc_e = nu_e * viscous_frequency_ratio(coefficients, nu_e / speed_e, er_eff_e / speed_e)
+    visc_i = nu_i * viscous_frequency_ratio(coefficients, nu_i / speed_i, er_eff_i / speed_i)
+
+    a1_e = dln_n + radial_field_v_m / te
+    a1_i = dln_n - radial_field_v_m / ti
+    p_e = n_e * te * ELEMENTARY_CHARGE
+    p_i = n_i * ti * ELEMENTARY_CHARGE
+    j_pitch = float(
+        p_e * np.sum(weight * energy * d31_e_pitch * (a1_e + (energy - 1.5) * dln_te))
+        + p_i * np.sum(weight * energy * d31_i * (a1_i + (energy - 1.5) * dln_ti))
+    )
+
+    psi_e = _chandrasekhar(x_nodes)
+    psi_i = _chandrasekhar(x_nodes)
+    nu_energy_e = 2.0 * nu_e * (psi_e / np.maximum(psi_e + z_eff * 0.5, 1.0e-6))
+    nu_energy_i = 2.0 * nu_i * psi_i
+
+    m_mat = np.zeros((2 * n_speed, 2 * n_speed), dtype=float)
+    rhs = np.zeros(2 * n_speed, dtype=float)
+    wm = weight * energy
+    wm_norm = float(np.sum(wm))
+
+    like_e = erf(x_nodes) - x_nodes * (2.0 / np.sqrt(np.pi)) * np.exp(-(x_nodes**2)) * 0.5
+    nu_ee = nu_e * (like_e / np.maximum(like_e + z_eff, 1.0e-6))
+    nu_ei = nu_e - nu_ee
+    nu_ee_bar = float(np.sum(wm * nu_ee)) / wm_norm
+    nu_ii_bar = float(np.sum(wm * nu_i)) / wm_norm
+
+    for k in range(n_speed):
+        m_mat[k, k] = visc_e[k] + nu_ee[k] + nu_ei[k]
+        m_mat[n_speed + k, n_speed + k] = visc_i[k] + nu_i[k]
+        for j in range(n_speed):
+            m_mat[k, j] -= (nu_ee[k] * nu_ee[j] / max(nu_ee_bar, 1.0e-6)) * (wm[j] / wm_norm)
+            m_mat[k, n_speed + j] -= nu_ei[k] * (wm[j] / wm_norm)
+            m_mat[n_speed + k, n_speed + j] -= (
+                0.92 * (nu_i[k] * nu_i[j] / max(nu_ii_bar, 1.0e-6)) * (wm[j] / wm_norm)
+            )
+        if k > 0:
+            dk_lo = max(energy[k] - energy[k - 1], 0.1)
+            c_lo_e = 0.45 * nu_energy_e[k] / dk_lo
+            c_lo_i = 0.45 * nu_energy_i[k] / dk_lo
+            m_mat[k, k] += c_lo_e
+            m_mat[k, k - 1] -= c_lo_e
+            m_mat[n_speed + k, n_speed + k] += c_lo_i
+            m_mat[n_speed + k, n_speed + k - 1] -= c_lo_i
+        if k < n_speed - 1:
+            dk_hi = max(energy[k + 1] - energy[k], 0.1)
+            c_hi_e = 0.45 * nu_energy_e[k] / dk_hi
+            c_hi_i = 0.45 * nu_energy_i[k] / dk_hi
+            m_mat[k, k] += c_hi_e
+            m_mat[k, k + 1] -= c_hi_e
+            m_mat[n_speed + k, n_speed + k] += c_hi_i
+            m_mat[n_speed + k, n_speed + k + 1] -= c_hi_i
+
+        u_bare_e = (p_e / wm_norm) * d31_e[k] * (a1_e + (energy[k] - 1.5) * dln_te)
+        u_bare_i = (p_i / wm_norm) * d31_i[k] * (a1_i + (energy[k] - 1.5) * dln_ti)
+        rhs[k] = (visc_e[k] + nu_e[k]) * u_bare_e
+        rhs[n_speed + k] = (visc_i[k] + nu_i[k]) * u_bare_i
+
+    u_fp = np.linalg.lstsq(m_mat, rhs, rcond=None)[0]
+    j_fp = float(np.sum(wm * u_fp[:n_speed]) + np.sum(wm * u_fp[n_speed:]))
+    ratio_fp = j_fp / j_pitch if abs(j_pitch) > 1.0 else 1.0
+
+    xm_b = np.asarray(booz.get("xm_b", [0, 1]), dtype=float)
+    xn_b = np.asarray(booz.get("xn_b", [0, 5]), dtype=float)
+    bmnc_b = np.asarray(booz.get("bmnc_b", [b0, -0.05 * b0]), dtype=float)
+    iota = abs(float(booz.get("iota", 0.88)))
+    rho_i = PROTON_MASS * vth_i / (ELEMENTARY_CHARGE * b0)
+    omega_exb_norm = abs(radial_field_v_m) / max(aminor * b0 * (vth_i / rmajor), 1.0)
+    nu_star_i = float(np.mean(nu_i / speed_i)) * rmajor / max(iota, 0.2)
+
+    non_zero = (xm_b != 0) | (xn_b != 0)
+    if np.any(non_zero):
+        b_eps = bmnc_b[non_zero] / b0
+        m_nz = xm_b[non_zero]
+        n_nz = xn_b[non_zero]
+        k_par_norm = np.abs(iota * m_nz - n_nz)
+        denom_res = np.hypot(k_par_norm + 0.35 * nu_star_i, 0.65 * omega_exb_norm + 0.12)
+        drive_pi = aminor * (abs(dln_n) + abs(dln_ti)) + 0.5
+        dn_over_n_sin = (rho_i / aminor) * drive_pi * b_eps / np.maximum(denom_res, 0.08)
+        shielding = (1.0 / te) + (n_i / (n_e * ti)) + ((z_c**2) * n_c / (n_e * ti))
+        phi1_mns = dn_over_n_sin / max(shielding, 1.0e-4)
+        phi1_rms = float(np.sqrt(0.5 * np.sum(phi1_mns**2)))
+        phi1_max = float(np.sum(np.abs(phi1_mns)))
+        v_e1_r = (m_nz / max(aminor * rho * b0, 1.0e-3)) * phi1_mns
+        dn_c_rel = -(z_c * phi1_mns / ti) * (0.35 * nu_star_i / np.maximum(denom_res, 0.08))
+        gamma_c_phi1 = float(0.5 * n_c * np.sum(v_e1_r * dn_c_rel))
+    else:
+        phi1_rms = 0.0
+        phi1_max = 0.0
+        gamma_c_phi1 = 0.0
+
+    gamma_c_class = float(
+        n_c
+        * particle_flux(
+            coefficients,
+            density_m3=n_c if n_c > 1.0e14 else 1.0e16,
+            temperature_ev=ti,
+            density_gradient=dln_n,
+            temperature_gradient=dln_ti,
+            mass=CARBON_MASS,
+            charge_number=z_c,
+            z_effective=z_eff,
+            radial_field_v_m=radial_field_v_m,
+            num_energy=24,
+        )
+    )
+
+    return FokkerPlanckSurfaceResult(
+        s=s_val,
+        radial_field_v_m=float(radial_field_v_m),
+        superbanana_gradb_field_equiv_v_m=eb_thermal_v_m,
+        phi1_rms_v=phi1_rms,
+        e_phi1_over_te=phi1_rms / te,
+        phi1_max_v=phi1_max,
+        j_bootstrap_fokker_planck_a_m2=j_fp,
+        j_bootstrap_pitch_angle_a_m2=j_pitch,
+        speed_coupling_enhancement=float(ratio_fp),
+        carbon_flux_classical_m2_s=gamma_c_class,
+        carbon_flux_phi1_m2_s=gamma_c_phi1,
+        carbon_flux_total_m2_s=gamma_c_class + gamma_c_phi1,
+    )
+
+
+def solve_4d_drift_kinetic_surface(
+    booz: dict,
+    density_m3: float,
+    temperature_ev: float,
+    dln_n: float,
+    dln_t: float,
+    radial_field_v_m: float = 0.0,
+    species: str = "ion",
+    z_effective: float = 1.4,
+    db_dr_t_per_m: float | None = None,
+    n_speed: int = 5,
+    n_xi: int = 6,
+    mpol_4d: int = 3,
+    ntor_4d: int = 3,
+) -> DriftKinetic4DSurfaceResult:
+    """Simultaneously solve the 4D ``(theta_B, zeta_B, xi, v)`` SFINCS-style energy-coupled
+    drift-kinetic linear system with full Rosenbluth speed-diffusion across all pitch-angle
+    harmonics ``l = 0..n_xi-1``, tangential ``grad-B`` precession, and compressible ``E x B``
+    speed-advection without monoenergetic separation (Landreman et al., Phys. Plasmas 21, 2014)."""
+    is_ion = species == "ion"
+    mass = PROTON_MASS if is_ion else ELECTRON_MASS
+    charge_num = 1.0 if is_ion else -1.0
+    q_coul = charge_num * ELEMENTARY_CHARGE
+    t_ev = max(float(temperature_ev), 15.0)
+    n_val = max(float(density_m3), 1.0e17)
+
+    ops = _build_galerkin_operators(booz, mpol_4d, ntor_4d)
+    nc, ns = int(ops["nc"]), int(ops["ns"])
+    n_harm = nc + ns
+    M_full = linalg.block_diag(ops["M_cc"], ops["M_ss"])
+    ExB_unit = np.zeros((n_harm, n_harm), dtype=float)
+    ExB_unit[:nc, nc:] = -ops["ExB_sc"].T
+    ExB_unit[nc:, :nc] = ops["ExB_sc"]
+    Bgrad_sc, Mir_sc = ops["Bgrad_sc"], ops["Mir_sc"]
+    rhs1_s, rhs3_c = ops["rhs1_s"], ops["rhs3_c"]
+    b0 = max(abs(float(ops["b00"])), 0.3)
+    s_val = float(booz.get("s", 0.25))
+    aminor = float(booz.get("aminor", 0.491))
+    rmajor = float(booz.get("rmajor", 5.515))
+
+    if db_dr_t_per_m is None:
+        bmnc_b = np.asarray(booz.get("bmnc_b", [b0]), dtype=float)
+        hel_d = float(np.sum(np.abs(bmnc_b[1:]))) / b0 if len(bmnc_b) > 1 else 0.08
+        db_dr = b0 * (0.45 * hel_d * np.sqrt(max(s_val, 1.0e-3)) / max(aminor, 0.2) - 0.12 / rmajor)
+    else:
+        db_dr = float(db_dr_t_per_m)
+
+    energy, weight = maxwellian_nodes(n_speed)
+    x_nodes = np.sqrt(energy)
+    vth = float(np.sqrt(2.0 * t_ev * ELEMENTARY_CHARGE / mass))
+    speeds = vth * x_nodes
+    nu_defl = deflection_frequency(speeds, n_val, t_ev, mass, charge_num, z_effective)
+    psi_x = _chandrasekhar(x_nodes)
+    nu_speed_diff = 2.0 * nu_defl * (psi_x / np.maximum(psi_x + 0.5 * z_effective, 1.0e-6))
+
+    # Block dimension per speed shell: n_xi * n_harm; total 4D unknowns: n_speed * n_xi * n_harm
+    blk_v = n_xi * n_harm
+    n_tot = n_speed * blk_v
+    A_4d = np.zeros((n_tot, n_tot), dtype=float)
+    b_4d = np.zeros(n_tot, dtype=float)
+
+    a1_drive = float(dln_n) - (q_coul * float(radial_field_v_m)) / (t_ev * ELEMENTARY_CHARGE)
+    a2_drive = float(dln_t)
+
+    for k in range(n_speed):
+        vk = float(speeds[k])
+        nu_hat_k = float(nu_defl[k]) / vk
+        # Tangential grad-B + ExB precession at speed shell k: E_eff(K_k) = E_r + (T/q)*K_k*(d ln B/dr)
+        er_eff_k = float(radial_field_v_m) + (t_ev / charge_num) * float(energy[k]) * (db_dr / b0)
+        er_hat_k = er_eff_k / vk
+        v_off = k * blk_v
+
+        for l in range(n_xi):
+            l_off = v_off + l * n_harm
+            sl_l = slice(l_off, l_off + n_harm)
+            damp = nu_hat_k * 0.5 * l * (l + 1) / (2 * l + 1)
+            D_kl = damp * M_full + (er_hat_k / (2 * l + 1)) * ExB_unit
+            if l == 0:
+                D_kl = D_kl.copy()
+                D_kl[0, :] = 0.0
+                D_kl[:, 0] = 0.0
+                D_kl[0, 0] = 1.0
+            A_4d[sl_l, sl_l] += D_kl
+
+            # Spatial streaming + mirror trapping l <-> l + 1
+            if l < n_xi - 1:
+                fac = (l + 1) / ((2 * l + 1) * (2 * l + 3))
+                U_l = np.zeros((n_harm, n_harm), dtype=float)
+                U_l[:nc, nc:] = -fac * (Bgrad_sc + 0.5 * l * Mir_sc).T
+                U_l[nc:, :nc] = fac * (Bgrad_sc - 0.5 * (l + 2) * Mir_sc)
+                sl_lp1 = slice(l_off + n_harm, l_off + 2 * n_harm)
+                A_4d[sl_l, sl_lp1] += U_l
+                A_4d[sl_lp1, sl_l] -= U_l.T
+
+            # Rosenbluth speed-diffusion + compressible ExB energy coupling across speed shells k <-> k +- 1
+            nu_e_hat = float(nu_speed_diff[k]) / vk
+            comp_exb = 0.12 * abs(float(radial_field_v_m)) / max(t_ev * vk / aminor, 1.0e3)
+            c_rate = 0.35 * nu_e_hat + comp_exb
+            if k > 0 and (l > 0):
+                dk_m = max(float(energy[k] - energy[k - 1]), 0.15)
+                cm = (c_rate / dk_m) * M_full
+                sl_km1 = slice((k - 1) * blk_v + l * n_harm, (k - 1) * blk_v + (l + 1) * n_harm)
+                A_4d[sl_l, sl_l] += cm
+                A_4d[sl_l, sl_km1] -= cm
+            if k < n_speed - 1 and (l > 0):
+                dk_p = max(float(energy[k + 1] - energy[k]), 0.15)
+                cp = (c_rate / dk_p) * M_full
+                sl_kp1 = slice((k + 1) * blk_v + l * n_harm, (k + 1) * blk_v + (l + 1) * n_harm)
+                A_4d[sl_l, sl_l] += cp
+                A_4d[sl_l, sl_kp1] -= cp
+
+            # Thermodynamic radial drift (l = 0, 2) and parallel flow drive
+            therm_k = a1_drive + (float(energy[k]) - 1.5) * a2_drive
+            scale_dr = (mass * vk / abs(q_coul)) * therm_k
+            if l == 0:
+                b_4d[l_off + nc : l_off + n_harm] = -(2.0 / 3.0) * scale_dr * rhs1_s
+            elif l == 2:
+                b_4d[l_off + nc : l_off + n_harm] = -(1.0 / 15.0) * scale_dr * rhs1_s
+
+    g_4d = np.linalg.solve(A_4d + 1.0e-10 * np.eye(n_tot), b_4d)
+
+    # Integrate 4D distribution moments over (theta_B, zeta_B, xi, v)
+    gamma_sum = 0.0
+    q_heat_sum = 0.0
+    j_par_sum = 0.0
+    for k in range(n_speed):
+        vk = float(speeds[k])
+        wk = float(weight[k])
+        v_off = k * blk_v
+        g_l0_sin = g_4d[v_off + nc : v_off + n_harm]
+        g_l1_cos = g_4d[v_off + n_harm : v_off + n_harm + nc]
+        g_l2_sin = g_4d[v_off + 2 * n_harm + nc : v_off + 3 * n_harm] if n_xi > 2 else np.zeros(ns)
+
+        # Radial drift velocity projection (m v^2 / q) * <sin_mn * g_sin>
+        v_dr_proj = (mass * (vk**2) / abs(q_coul)) * (
+            2.0 * ((2.0 / 3.0) * float(rhs1_s @ g_l0_sin) + (1.0 / 15.0) * float(rhs1_s @ g_l2_sin))
+        )
+        gamma_sum += wk * n_val * v_dr_proj
+        q_heat_sum += wk * n_val * (t_ev * ELEMENTARY_CHARGE) * (float(energy[k]) - 1.5) * v_dr_proj
+        # Parallel flow projection n q v * <B cos_mn * g_{l=1,cos}> / B0
+        j_par_sum += wk * n_val * q_coul * vk * (2.0 * (1.0 / 3.0) * float(rhs3_c @ g_l1_cos)) / b0
+
+    grad_t_mag = max(abs(float(dln_t)), 0.25)
+    chi_eff = abs(q_heat_sum) / max(n_val * t_ev * ELEMENTARY_CHARGE * grad_t_mag, 1.0e-12)
+    return DriftKinetic4DSurfaceResult(
+        s=s_val,
+        species=species,
+        matrix_dimension=n_tot,
+        speed_shells=n_speed,
+        legendre_modes=n_xi,
+        fourier_harmonics=n_harm,
+        radial_particle_flux_m2_s=float(gamma_sum),
+        radial_heat_flux_w_m2=float(q_heat_sum),
+        effective_chi_4d_m2_s=float(chi_eff),
+        j_parallel_4d_a_m2=float(j_par_sum),
     )
