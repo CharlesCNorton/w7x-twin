@@ -26,11 +26,17 @@ FONTS = HERE / "_fonts.css"
 
 #: Names the page takes from the library.
 USED = (
-    "WebGLRenderer Scene Color FogExp2 PerspectiveCamera AmbientLight DirectionalLight "
-    "PointLight Plane Vector3 Group BufferGeometry BufferAttribute Line LineBasicMaterial "
-    "Mesh MeshStandardMaterial MeshPhysicalMaterial DoubleSide BackSide Points PointsMaterial "
-    "Spherical MathUtils Box3 Sphere CylinderGeometry BoxGeometry PlaneGeometry RingGeometry "
-    "SphereGeometry CanvasTexture RepeatWrapping Euler"
+    "WebGLRenderer Scene Color FogExp2 PerspectiveCamera OrthographicCamera AmbientLight "
+    "DirectionalLight HemisphereLight PointLight SpotLight Plane Vector2 Vector3 Group "
+    "BufferGeometry BufferAttribute Line LineBasicMaterial Mesh MeshBasicMaterial "
+    "MeshDepthMaterial MeshStandardMaterial MeshPhysicalMaterial ShaderMaterial DoubleSide "
+    "BackSide FrontSide Points PointsMaterial Spherical MathUtils Box3 Sphere "
+    "CylinderGeometry BoxGeometry PlaneGeometry RingGeometry SphereGeometry TorusGeometry "
+    "TubeGeometry CatmullRomCurve3 CanvasTexture DataTexture DepthTexture RGBAFormat "
+    "NearestFilter LinearFilter LinearMipmapLinearFilter UnsignedIntType RepeatWrapping "
+    "ClampToEdgeWrapping SRGBColorSpace GLSL3 WebGLRenderTarget HalfFloatType PCFShadowMap PCFSoftShadowMap "
+    "Euler Quaternion Matrix4 PMREMGenerator ACESFilmicToneMapping NoToneMapping "
+    "AdditiveBlending NormalBlending Sprite SpriteMaterial"
 ).split()
 
 FAMILIES = (("Barlow+Semi+Condensed", (500, 600)), ("IBM+Plex+Mono", (400,)))

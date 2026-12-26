@@ -260,8 +260,8 @@ across modules, and narrow endoscopic ports starve multi-view baselines. `w7x-tw
 this by anchoring photography directly to the millimetre-accurate `CATPRT` B-rep/contour
 geometry:
 
-- **In-browser drag-and-drop UV bake**: drag any inspection or torus-hall photograph (`PNG`, `JPEG`, `WebP`) onto `artifact/w7x_twin3d.html` to apply Lambertian high-luminance specular roll-off and projectively bake the image onto the `(φ, θ)`-parameterised 3D vessel surface (`Reset bake` restores the procedural `316LN` weld/port and `CFC` monoblock maps).
-- **Python multi-view `PnP`, triangulation, and Shape-from-Shading API (`w7x_twin.hardware.cad`)**: register arbitrary 2D photographs against 3D CAD fiducials via Hartley-normalised 12-parameter DLT + `SO(3)` SVD projection + `SE(3)` Lie-algebra Gauss-Newton refinement, triangulate out-of-CAD port/harness landmarks across `M ≥ 2` views, and fuse multi-view RGB radiance with `(n · v)²` grazing-glare suppression and tangent-space normal extraction.
+- **In-browser localized camera-frustum projective decal**: drag a high-resolution inspection photograph (`≥ 640×480 px`; low-resolution images are rejected) onto `artifact/w7x_twin3d.html` to projectively register a localized `(n · v)²`-feathered decal strictly onto front-facing visible CAD facets (`cos θ ≥ 0.36`, `z ≤ 6.5 m`) inside the active camera frustum without global texture tiling (`clear` removes all projective decals).
+- **Python multi-view `PnP`, triangulation, and quality-gated bake API (`w7x_twin.hardware.cad`)**: register 2D photographs against 3D CAD fiducials via Hartley-normalised 12-parameter DLT + `SO(3)` SVD projection + `SE(3)` Lie-algebra Gauss-Newton refinement, reject views exceeding the reprojection RMSE or resolution floor, triangulate out-of-CAD port/harness landmarks across `M ≥ 2` views, and fuse multi-view RGB radiance with `(n · v)²` grazing-glare suppression and tangent-space normal extraction.
 
 ---
 

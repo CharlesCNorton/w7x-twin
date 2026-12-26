@@ -739,10 +739,13 @@ def projective_photogrammetric_bake(
     surface_points_3d: np.ndarray,
     surface_normals_3d: np.ndarray,
     views: list[tuple[CameraPose, np.ndarray]],
+    max_reprojection_rmse_px: float = 4.0,
+    min_image_dim_px: int = 240,
 ) -> PhotogrammetricBakeResult:
-    """Projectively fuse multi-view RGB images ``(H, W, 3)`` in [0, 1] onto known 3D CAD
-    vertices, suppressing grazing specular glare on 316LN steel via ``(n . v)^2`` cosine
-    weighting and extracting Shape-from-Shading tangent-space micro-relief normals."""
+    """Projectively fuse calibrated high-resolution multi-view RGB images ``(H, W, 3)`` onto
+    known 3D CAD vertices, rejecting poorly registered (``reprojection_rmse_px >
+    max_reprojection_rmse_px``) or sub-threshold resolution views, suppressing grazing
+    specular glare via ``(n . v)^2`` weighting, and leaving uncovered CAD vertices clean."""
     pts = np.atleast_2d(np.asarray(surface_points_3d, dtype=float))
     nrms = np.atleast_2d(np.asarray(surface_normals_3d, dtype=float))
     nrms = nrms / np.maximum(np.linalg.norm(nrms, axis=1, keepdims=True), 1.0e-9)
@@ -754,7 +757,11 @@ def projective_photogrammetric_bake(
     view_counts = np.zeros(n_v, dtype=float)
 
     for pose, img in views:
+        if pose.reprojection_rmse_px > max_reprojection_rmse_px:
+            continue
         arr = np.asarray(img, dtype=float)
+        if arr.ndim < 2 or min(arr.shape[0], arr.shape[1]) < min_image_dim_px:
+            continue
         if arr.max() > 1.5:
             arr = arr / 255.0
         h_px, w_px = arr.shape[:2]
